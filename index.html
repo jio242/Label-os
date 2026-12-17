@@ -1,0 +1,3208 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>LABEL OS // Live</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            paper: '#f6f4ef',
+            card: '#ffffff',
+            border: '#e2ddd3',
+            cyan: '#1da0c3',
+            terracotta: '#c2410c',
+            ink: '#18181b',
+            muted: '#64605a',
+            danger: '#b91c1c',
+            success: '#15803d',
+            warning: '#b45309',
+          },
+          fontFamily: {
+            serif: ['Georgia', 'Cambria', '"Times New Roman"', 'Times', 'serif'],
+            sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'Inter', 'Helvetica', 'Arial', 'sans-serif'],
+            mono: ['"SF Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      --bg-paper: #f6f4ef;
+      --bg-card: #ffffff;
+      --border: #e2ddd3;
+      --cyan: #1da0c3;
+      --terracotta: #c2410c;
+      --ink: #18181b;
+      --muted: #64605a;
+      --danger: #b91c1c;
+      --success: #15803d;
+      --warning: #b45309;
+    }
+    html, body {
+      background-color: var(--bg-paper);
+      color: var(--ink);
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+    .safe-top { padding-top: env(safe-area-inset-top, 0px); }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
+    .tap-target { min-height: 44px; min-width: 44px; }
+    .card-editorial {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 8px;
+      border-radius: 999px;
+      background: #e2ddd3;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--cyan);
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.22);
+      cursor: pointer;
+    }
+    @keyframes unmaskFlash {
+      0% { box-shadow: 0 0 0 0 rgba(29, 160, 195, 0.7); background-color: rgba(29, 160, 195, 0.16); border-color: #1da0c3; }
+      60% { box-shadow: 0 0 0 10px rgba(29, 160, 195, 0); background-color: rgba(29, 160, 195, 0.06); border-color: #1da0c3; }
+      100% { box-shadow: 0 0 0 0 rgba(29, 160, 195, 0); background-color: #ffffff; border-color: #e2ddd3; }
+    }
+    .flash-unmask {
+      animation: unmaskFlash 1.8s ease-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .fade-in { animation: fadeIn 0.2s ease-out; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .spinner {
+      width: 18px; height: 18px;
+      border: 2.5px solid rgba(255,255,255,0.35);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: inline-block;
+    }
+    .spinner-dark {
+      width: 24px; height: 24px;
+      border: 3px solid #e2ddd3;
+      border-top-color: #1da0c3;
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body class="font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- Toast Container -->
+  <div id="toast-root" class="fixed top-4 right-4 left-4 sm:left-auto sm:max-w-md z-[120] flex flex-col gap-2 pointer-events-none safe-top"></div>
+
+  <!-- Modal Container -->
+  <div id="modal-root" class="relative z-[100]"></div>
+
+  <!-- Main App Shell -->
+  <div id="app" class="flex-1 flex flex-col min-h-screen"></div>
+
+  <script>
+    /* ==========================================================================
+       LABEL OS // Live — Constants, Presets & Helpers
+       ========================================================================== */
+    const CONFIG_KEY = 'label_os_sb_config';
+    const ALL_CHANNELS = ['STREAMING', 'LIVE', 'MERCH', 'SYNC'];
+    const CHANNEL_META = {
+      STREAMING: { label: 'Streaming / Royalties', short: 'Streaming', color: '#1da0c3' },
+      LIVE:      { label: 'Live / Billetterie', short: 'Live', color: '#be123c' },
+      MERCH:     { label: 'Merch / Vinyles', short: 'Merch', color: '#c2410c' },
+      SYNC:      { label: 'Sync / Placements', short: 'Sync', color: '#7e22ce' }
+    };
+
+    const CONTRACT_PRESETS = {
+      ARTISTE: {
+        color: '#1da0c3', label: 'Artiste (Label)', rule_mode: 'ROYALTY_SPLIT',
+        calculation_base: 'BRUT', advance_enabled: true, highlight_dates: false, cross_collateral: false,
+        channels: { STREAMING: 50, MERCH: 30, SYNC: 50 }
+      },
+      '360': {
+        color: '#c2410c', label: '360°', rule_mode: 'ROYALTY_SPLIT',
+        calculation_base: 'BRUT', advance_enabled: true, highlight_dates: false, cross_collateral: true,
+        channels: { STREAMING: 50, LIVE: 25, MERCH: 30, SYNC: 50 }
+      },
+      MANAGEMENT: {
+        color: '#334155', label: 'Management', rule_mode: 'COMMISSION',
+        calculation_base: 'BRUT', advance_enabled: false, highlight_dates: false, cross_collateral: false,
+        channels: { STREAMING: 20, LIVE: 20, MERCH: 20, SYNC: 20 }
+      },
+      DISTRIBUTION: {
+        color: '#2f6f5e', label: 'Distribution', rule_mode: 'COMMISSION',
+        calculation_base: 'BRUT', advance_enabled: false, highlight_dates: false, cross_collateral: false,
+        channels: { STREAMING: 20, MERCH: 15 }
+      },
+      LICENCE: {
+        color: '#b45309', label: 'Licence', rule_mode: 'ROYALTY_SPLIT',
+        calculation_base: 'BRUT', advance_enabled: true, highlight_dates: true, cross_collateral: false,
+        channels: { STREAMING: 50, MERCH: 30, SYNC: 50 }
+      },
+      EDITION: {
+        color: '#7e22ce', label: 'Édition / Sync', rule_mode: 'ROYALTY_SPLIT',
+        calculation_base: 'BRUT', advance_enabled: false, highlight_dates: false, cross_collateral: false,
+        channels: { SYNC: 50 }
+      },
+      BOOKING: {
+        color: '#be123c', label: 'Booking', rule_mode: 'COMMISSION',
+        calculation_base: 'BRUT', advance_enabled: false, highlight_dates: false, cross_collateral: false,
+        channels: { LIVE: 15 }
+      },
+      COPRODUCTION: {
+        color: '#0f766e', label: 'Co-production', rule_mode: 'ROYALTY_SPLIT',
+        calculation_base: 'BRUT', advance_enabled: true, highlight_dates: false, cross_collateral: false,
+        channels: { STREAMING: 40, MERCH: 40, SYNC: 40 }
+      }
+    };
+
+    const LIFECYCLE_LABELS = {
+      TOURNEE: 'En tournée',
+      SORTIE_IMMINENTE: 'Sortie imminente',
+      STUDIO: 'En studio',
+      CATALOGUE: 'Catalogue'
+    };
+
+    const STATUS_LABELS = {
+      ACTIVE: 'Actif', INACTIVE: 'Inactif', ARCHIVED: 'Archivé',
+      DRAFT: 'Brouillon', EXPIRED: 'Expiré', TERMINATED: 'Résilié',
+      VALIDATED: 'Validé', VOIDED: 'Annulé'
+    };
+
+    const TX_TYPE_LABELS = {
+      REVENUE: 'Revenu', EXPENSE: 'Dépense', ADJUSTMENT: 'Ajustement', REVERSAL: 'Extourne'
+    };
+
+    const ACTION_LABELS = {
+      CREATED: 'Création', UPDATED: 'Modification', DELETED: 'Suppression',
+      ARCHIVED: 'Archivage', RESTORED: 'Restauration', STATUS_CHANGED: 'Statut',
+      ASSIGNED: 'Assignation', COMMENTED: 'Commentaire', UPLOADED: 'Upload',
+      APPROVED: 'Approbation', DENIED: 'Refus', SHARED: 'Partage'
+    };
+
+    const DEFAULT_CURRENCIES = ['EUR', 'GBP', 'USD', 'CHF', 'CAD'];
+
+    /* Application State */
+    const state = {
+      config: null,       // { url, key }
+      sb: null,           // Supabase client
+      session: null,      // Auth session
+      memberships: [],    // Active user_memberships with org & role
+      activeMembership: null,
+      activeOrg: null,
+      activeRole: null,   // Role name string
+
+      // Navigation & UI
+      screen: 'roster',   // 'roster' | 'artist' | 'ledger' | 'import' | 'audit'
+      auditTab: 'logs',   // 'logs' | 'settings'
+      artistViewMode: 'label', // 'label' | 'portal'
+      selectedArtistId: null,
+      unmaskedFlashChannels: [],
+      authLoading: true,
+      configError: null,
+      networkError: false,
+
+      // Loaded Data (scoped to activeOrg.id)
+      artists: [],
+      coverageMap: {},    // artist_id -> [v_artist_channel_coverage rows]
+      contractsMap: {},   // artist_id -> [artist_contracts with rules]
+      allActiveContracts: [], // for roster contract filter
+      transactions: [],
+      activities: [],
+
+      // Filters
+      rosterSearch: '',
+      rosterLifecycle: 'ALL',
+      rosterContractFilter: 'ALL',
+      rosterShowArchived: false,
+
+      ledgerFilters: {
+        type: 'ALL',
+        channel: 'ALL',
+        status: 'ALL',
+        artistId: 'ALL',
+        search: ''
+      },
+
+      // Import Wizard
+      importState: {
+        step: 1,
+        mode: 'transactions', // 'transactions' | 'artists'
+        delimiter: ',',
+        headers: [],
+        rows: [],
+        mapping: {},
+        fallbackCurrency: 'EUR',
+        defaultStatus: 'DRAFT',
+        validated: [],
+        report: null
+      },
+
+      // Expanded audit rows
+      expandedAuditIds: new Set(),
+
+      // Loading flags
+      loadingData: false,
+      authSub: null
+    };
+
+    /* ==========================================================================
+       Security, Escaping & Formatting Helpers
+       ========================================================================== */
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function slugify(text) {
+      return String(text || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48) || 'artiste';
+    }
+
+    function randomSuffix(len = 4) {
+      const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+      let out = '';
+      for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    }
+
+    function parseFrenchDecimal(input) {
+      if (typeof input === 'number') return Number.isFinite(input) ? input : NaN;
+      if (input === null || input === undefined) return NaN;
+      let s = String(input).trim().replace(/\u00a0/g, '').replace(/\s+/g, '');
+      if (!s) return NaN;
+      // If both comma and dot exist, decide based on last occurrence
+      if (s.includes(',') && s.includes('.')) {
+        if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+          s = s.replace(/\./g, '').replace(',', '.');
+        } else {
+          s = s.replace(/,/g, '');
+        }
+      } else if (s.includes(',')) {
+        s = s.replace(',', '.');
+      }
+      const n = Number(s);
+      return Number.isFinite(n) ? n : NaN;
+    }
+
+    function parseFlexibleDate(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return null;
+      // YYYY-MM-DD
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        const d = new Date(s + 'T12:00:00Z');
+        return isNaN(d.getTime()) ? null : s;
+      }
+      // DD/MM/YYYY or DD-MM-YYYY
+      const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (m) {
+        const dd = m[1].padStart(2, '0');
+        const mm = m[2].padStart(2, '0');
+        const yyyy = m[3];
+        const iso = `${yyyy}-${mm}-${dd}`;
+        const d = new Date(iso + 'T12:00:00Z');
+        if (!isNaN(d.getTime()) && d.getUTCMonth() + 1 === Number(mm)) return iso;
+      }
+      return null;
+    }
+
+    function formatMoney(amount, currency = 'EUR') {
+      const n = Number(amount || 0);
+      const cur = (currency || 'EUR').toUpperCase();
+      try {
+        return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: cur }).format(n);
+      } catch {
+        return `${n.toFixed(2).replace('.', ',')} ${cur}`;
+      }
+    }
+
+    function formatDateFR(dateStr) {
+      if (!dateStr) return '—';
+      const s = String(dateStr).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return escapeHtml(dateStr);
+      const [y, m, d] = s.split('-');
+      return `${d}/${m}/${y}`;
+    }
+
+    function formatDateTimeParis(iso) {
+      if (!iso) return '—';
+      try {
+        return new Intl.DateTimeFormat('fr-FR', {
+          timeZone: 'Europe/Paris',
+          day: '2-digit', month: '2-digit', year: 'numeric',
+          hour: '2-digit', minute: '2-digit'
+        }).format(new Date(iso));
+      } catch {
+        return escapeHtml(iso);
+      }
+    }
+
+    function validateSupabaseKey(rawKey) {
+      const key = String(rawKey || '').trim();
+      if (!key) return { ok: false, error: 'Veuillez renseigner une clé publique Supabase.' };
+      if (key.startsWith('sb_secret_')) {
+        return {
+          ok: false,
+          error: 'ALERTE SÉCURITÉ : Clé secrète (sb_secret_...) interdite dans le navigateur ! Utilisez uniquement la clé publique (anon public ou sb_publishable_...).'
+        };
+      }
+      // Decode JWT payload if it looks like a 3-part token
+      const parts = key.split('.');
+      if (parts.length === 3) {
+        try {
+          const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+          const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+          const payload = JSON.parse(atob(padded));
+          if (payload && payload.role === 'service_role') {
+            return {
+              ok: false,
+              error: 'ALERTE SÉCURITÉ : Clé JWT "service_role" interdite dans le navigateur ! Elle contourne toute la sécurité RLS. Utilisez uniquement la clé "anon public".'
+            };
+          }
+        } catch {
+          // Non-decodable JWT-like string; let Supabase validate
+        }
+      }
+      return { ok: true, key };
+    }
+
+    function translateDbError(err) {
+      if (!err) return { msg: 'Une erreur inconnue est survenue.', tech: '' };
+      const code = err.code || '';
+      const raw = err.message || String(err);
+      const isNetwork = /failed to fetch|networkerror|load failed|cors/i.test(raw);
+      if (isNetwork) {
+        return {
+          msg: 'Impossible de joindre Supabase (erreur réseau ou restriction CORS/iframe).',
+          tech: raw,
+          isNetwork: true
+        };
+      }
+      const map = {
+        '42501': 'Action non autorisée par votre rôle ou par les règles de sécurité RLS.',
+        '23505': 'Cet élément existe déjà (contrainte d’unicité violée).',
+        '23503': 'Référence introuvable (élément lié inexistant ou supprimé).',
+        '22P02': 'Format de donnée invalide.',
+        'PGRST205': 'Table ou vue introuvable dans Supabase. Vérifiez que le schéma SQL a bien été exécuté.',
+        '42P01': 'Table ou vue introuvable dans Supabase. Vérifiez que le schéma SQL a bien été exécuté.',
+        'PGRST116': 'Élément introuvable ou accès refusé.'
+      };
+      if (raw.includes('transaction validée')) {
+        return { msg: raw, tech: `${code} ${raw}` };
+      }
+      return {
+        msg: map[code] || raw || 'Erreur Supabase.',
+        tech: code ? `[${code}] ${raw}` : raw
+      };
+    }
+
+    function showErrorToast(err, prefix = '') {
+      const t = translateDbError(err);
+      toast(`${prefix ? prefix + ' : ' : ''}${t.msg}`, 'error', t.tech);
+    }
+
+    /* Role-aware UI permission gates */
+    function canManageArtists() {
+      return ['ADMIN', 'ADMIN_NON_FINANCIAL', 'MANAGER'].includes(state.activeRole);
+    }
+    function canReadContracts() {
+      return ['ADMIN', 'MANAGER', 'FINANCE', 'ARTIST'].includes(state.activeRole);
+    }
+    function canManageContracts() {
+      return ['ADMIN', 'MANAGER'].includes(state.activeRole);
+    }
+    function canReadLedger() {
+      return ['ADMIN', 'MANAGER', 'FINANCE', 'MARKETING', 'ARTIST'].includes(state.activeRole);
+    }
+    function canManageLedger() {
+      return ['ADMIN', 'FINANCE'].includes(state.activeRole);
+    }
+    function canDeleteDraftLedger() {
+      return state.activeRole === 'ADMIN';
+    }
+
+    /* ==========================================================================
+       Toast & Custom Accessible Modal System (No alert/confirm/prompt)
+       ========================================================================== */
+    function toast(message, type = 'info', tech = '') {
+      const root = document.getElementById('toast-root');
+      if (!root) return;
+      const styles = {
+        info: 'bg-ink text-white border-ink',
+        success: 'bg-[#15803d] text-white border-[#15803d]',
+        error: 'bg-[#b91c1c] text-white border-[#b91c1c]',
+        warning: 'bg-[#b45309] text-white border-[#b45309]',
+        cyan: 'bg-[#1da0c3] text-white border-[#1da0c3]'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto border rounded-xl px-4 py-3 shadow-lg text-sm font-medium fade-in flex flex-col gap-1 ${styles[type] || styles.info}`;
+      el.innerHTML = `
+        <div class="flex items-start justify-between gap-3">
+          <span>${escapeHtml(message)}</span>
+          <button type="button" class="opacity-80 hover:opacity-100 text-xs font-mono px-1" aria-label="Fermer">✕</button>
+        </div>
+        ${tech ? `<details class="text-xs opacity-85 font-mono mt-1"><summary class="cursor-pointer">Détail technique</summary><div class="break-all mt-1">${escapeHtml(tech)}</div></details>` : ''}
+      `;
+      el.querySelector('button').addEventListener('click', () => el.remove());
+      root.appendChild(el);
+      setTimeout(() => { if (el.parentNode) el.remove(); }, type === 'error' ? 7000 : 4200);
+    }
+
+    let modalCloseCallback = null;
+    function openModal({ title, bodyHtml, width = 'max-w-2xl', onMount = null, onClose = null }) {
+      const root = document.getElementById('modal-root');
+      modalCloseCallback = onClose;
+      root.innerHTML = `
+        <div id="modal-backdrop" class="fixed inset-0 bg-ink/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 safe-top safe-bottom fade-in" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+          <div class="bg-card border border-border w-full ${width} sm:rounded-2xl rounded-t-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b border-border bg-paper/60 shrink-0">
+              <h2 id="modal-title" class="font-serif text-xl font-bold text-ink truncate pr-4">${escapeHtml(title)}</h2>
+              <button type="button" id="modal-close-btn" class="tap-target rounded-lg hover:bg-border/40 text-muted hover:text-ink flex items-center justify-center text-lg" aria-label="Fermer">✕</button>
+            </div>
+            <div id="modal-body" class="p-5 overflow-y-auto flex-1">${bodyHtml}</div>
+          </div>
+        </div>
+      `;
+      const close = () => closeModal();
+      document.getElementById('modal-close-btn').addEventListener('click', close);
+      document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+        if (e.target.id === 'modal-backdrop') close();
+      });
+      if (typeof onMount === 'function') onMount(document.getElementById('modal-body'));
+    }
+
+    function closeModal() {
+      const root = document.getElementById('modal-root');
+      root.innerHTML = '';
+      if (typeof modalCloseCallback === 'function') {
+        const cb = modalCloseCallback;
+        modalCloseCallback = null;
+        cb();
+      }
+    }
+
+    function confirmModal({ title = 'Confirmation', message, confirmLabel = 'Confirmer', danger = false }) {
+      return new Promise((resolve) => {
+        let resolved = false;
+        const done = (val) => {
+          if (resolved) return;
+          resolved = true;
+          closeModal();
+          resolve(val);
+        };
+        openModal({
+          title,
+          width: 'max-w-md',
+          bodyHtml: `
+            <p class="text-sm text-ink/90 leading-relaxed mb-6">${escapeHtml(message)}</p>
+            <div class="flex flex-col-reverse sm:flex-row justify-end gap-2">
+              <button type="button" id="cf-cancel" class="tap-target px-4 py-2.5 rounded-xl border border-border text-sm font-medium hover:bg-paper">Annuler</button>
+              <button type="button" id="cf-ok" class="tap-target px-4 py-2.5 rounded-xl text-sm font-semibold text-white ${danger ? 'bg-danger hover:bg-red-800' : 'bg-cyan hover:bg-sky-600'}">${escapeHtml(confirmLabel)}</button>
+            </div>
+          `,
+          onMount: (el) => {
+            el.querySelector('#cf-cancel').addEventListener('click', () => done(false));
+            el.querySelector('#cf-ok').addEventListener('click', () => done(true));
+          },
+          onClose: () => { if (!resolved) { resolved = true; resolve(false); } }
+        });
+      });
+    }
+
+    /* ==========================================================================
+       Generative Square SVG Album Covers (Hash from name + cover_color)
+       ========================================================================== */
+    function hashString(str) {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return Math.abs(h);
+    }
+
+    function getInitials(name) {
+      const words = String(name || 'A').trim().split(/\s+/).filter(Boolean);
+      if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+      return (words[0][0] + words[1][0]).toUpperCase();
+    }
+
+    function generateCoverSvg(name, coverColor) {
+      const h = hashString(String(name || 'artist'));
+      const base = /^#[0-9a-fA-F]{6}$/.test(coverColor || '') ? coverColor : '#1da0c3';
+      const pattern = h % 3; // 0: vinyl, 1: bauhaus, 2: editorial stripes
+      const accent = h % 2 === 0 ? '#f6f4ef' : '#18181b';
+      const accent2 = h % 5 === 0 ? '#c2410c' : (h % 3 === 0 ? '#e2ddd3' : '#ffffff');
+      const initials = escapeHtml(getInitials(name));
+      const rot = (h % 4) * 90;
+
+      let shapes = '';
+      if (pattern === 0) {
+        // Vinyl editorial
+        shapes = `
+          <rect width="200" height="200" fill="${base}"/>
+          <circle cx="100" cy="100" r="82" fill="#18181b" fill-opacity="0.88"/>
+          <circle cx="100" cy="100" r="66" fill="none" stroke="${accent2}" stroke-opacity="0.22" stroke-width="2"/>
+          <circle cx="100" cy="100" r="50" fill="none" stroke="${accent2}" stroke-opacity="0.28" stroke-width="1.5"/>
+          <circle cx="100" cy="100" r="34" fill="${base}"/>
+          <circle cx="100" cy="100" r="7" fill="#f6f4ef"/>
+          <path d="M 100 18 A 82 82 0 0 1 182 100 L 100 100 Z" fill="#ffffff" fill-opacity="0.06"/>
+        `;
+      } else if (pattern === 1) {
+        // Bauhaus geometry
+        shapes = `
+          <g transform="rotate(${rot} 100 100)">
+            <rect width="200" height="200" fill="${base}"/>
+            <rect x="0" y="0" width="100" height="100" fill="#18181b" fill-opacity="0.25"/>
+            <circle cx="140" cy="60" r="46" fill="#f6f4ef" fill-opacity="0.9"/>
+            <path d="M 0 200 L 120 80 L 200 200 Z" fill="#18181b" fill-opacity="0.82"/>
+            <rect x="20" y="20" width="44" height="16" fill="${accent2}" fill-opacity="0.9"/>
+          </g>
+        `;
+      } else {
+        // Editorial stripes & sun
+        shapes = `
+          <rect width="200" height="200" fill="${base}"/>
+          <circle cx="${60 + (h % 80)}" cy="72" r="44" fill="#f6f4ef" fill-opacity="0.88"/>
+          <rect x="0" y="108" width="200" height="14" fill="#18181b" fill-opacity="0.85"/>
+          <rect x="0" y="130" width="200" height="10" fill="#18181b" fill-opacity="0.55"/>
+          <rect x="0" y="148" width="200" height="7" fill="#18181b" fill-opacity="0.35"/>
+          <rect x="0" y="164" width="200" height="36" fill="${accent}" fill-opacity="0.18"/>
+        `;
+      }
+
+      return `
+        <svg viewBox="0 0 200 200" class="w-full h-full block" role="img" aria-label="Pochette de ${escapeHtml(name)}">
+          ${shapes}
+          <rect x="12" y="156" width="44" height="30" rx="6" fill="#18181b" fill-opacity="0.85"/>
+          <text x="34" y="177" text-anchor="middle" fill="#f6f4ef" font-family="ui-monospace, monospace" font-size="14" font-weight="700">${initials}</text>
+        </svg>
+      `;
+    }
+
+    /* ==========================================================================
+       Supabase Initialization & Auth Flow
+       ========================================================================== */
+    function loadSavedConfig() {
+      try {
+        const raw = localStorage.getItem(CONFIG_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.url && parsed.key) return parsed;
+      } catch {}
+      return null;
+    }
+
+    function saveConfig(url, key) {
+      localStorage.setItem(CONFIG_KEY, JSON.stringify({ url: url.trim().replace(/\/+$/, ''), key: key.trim() }));
+    }
+
+    function initSupabaseClient(cfg) {
+      if (!window.supabase || !window.supabase.createClient) {
+        throw new Error('Le SDK @supabase/supabase-js@2 n’a pas pu être chargé depuis le CDN.');
+      }
+      const check = validateSupabaseKey(cfg.key);
+      if (!check.ok) throw new Error(check.error);
+      if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(cfg.url.trim().replace(/\/+$/, '')) && !/^https?:\/\//i.test(cfg.url)) {
+        throw new Error('URL de projet invalide (format attendu : https://xxxx.supabase.co).');
+      }
+      state.config = { url: cfg.url.trim().replace(/\/+$/, ''), key: check.key };
+      state.sb = window.supabase.createClient(state.config.url, state.config.key);
+
+      if (state.authSub) {
+        try { state.authSub.unsubscribe(); } catch {}
+      }
+      const { data } = state.sb.auth.onAuthStateChange((_event, session) => {
+        const prevUser = state.session?.user?.id || null;
+        const nextUser = session?.user?.id || null;
+        state.session = session;
+        if (!session) {
+          state.memberships = [];
+          state.activeMembership = null;
+          state.activeOrg = null;
+          state.activeRole = null;
+          render();
+        } else if (prevUser !== nextUser) {
+          bootstrapUserSession();
+        }
+      });
+      state.authSub = data?.subscription || null;
+    }
+
+    async function boot() {
+      const saved = loadSavedConfig();
+      if (!saved) {
+        state.authLoading = false;
+        render();
+        return;
+      }
+      const check = validateSupabaseKey(saved.key);
+      if (!check.ok) {
+        state.configError = check.error;
+        state.authLoading = false;
+        render();
+        return;
+      }
+      try {
+        initSupabaseClient(saved);
+        const { data, error } = await state.sb.auth.getSession();
+        if (error) throw error;
+        state.session = data.session;
+        if (state.session) {
+          await bootstrapUserSession();
+        }
+      } catch (err) {
+        const t = translateDbError(err);
+        state.configError = t.msg;
+        state.networkError = !!t.isNetwork;
+      } finally {
+        state.authLoading = false;
+        render();
+      }
+    }
+
+    async function bootstrapUserSession() {
+      if (!state.sb || !state.session) return;
+      state.loadingData = true;
+      render();
+      try {
+        const { data, error } = await state.sb
+          .from('user_memberships')
+          .select('id, organization_id, role_id, linked_artist_id, status, organizations(id, name, slug, default_currency, default_timezone), roles(id, name, description)')
+          .eq('status', 'ACTIVE');
+        if (error) throw error;
+
+        state.memberships = (data || []).filter(m => m.organizations && m.roles);
+        if (state.memberships.length > 0) {
+          const stillValid = state.activeMembership && state.memberships.find(m => m.id === state.activeMembership.id);
+          setActiveMembership(stillValid || state.memberships[0], false);
+          await loadAllOrgData();
+        } else {
+          state.activeMembership = null;
+          state.activeOrg = null;
+          state.activeRole = null;
+        }
+      } catch (err) {
+        const t = translateDbError(err);
+        state.networkError = !!t.isNetwork;
+        showErrorToast(err, 'Chargement des accès');
+      } finally {
+        state.loadingData = false;
+        render();
+      }
+    }
+
+    function setActiveMembership(m, shouldLoad = true) {
+      state.activeMembership = m;
+      state.activeOrg = m.organizations;
+      state.activeRole = m.roles.name;
+      state.importState.fallbackCurrency = state.activeOrg?.default_currency || 'EUR';
+      state.unmaskedFlashChannels = [];
+
+      if (state.activeRole === 'ARTIST' && m.linked_artist_id) {
+        state.selectedArtistId = m.linked_artist_id;
+        state.artistViewMode = 'portal';
+        state.screen = 'artist';
+      } else {
+        state.artistViewMode = 'label';
+        if (state.screen === 'artist') state.screen = 'roster';
+      }
+      if (shouldLoad) {
+        loadAllOrgData();
+      }
+    }
+
+    async function loadAllOrgData() {
+      if (!state.sb || !state.activeOrg) return;
+      state.loadingData = true;
+      render();
+      const orgId = state.activeOrg.id;
+      try {
+        // Artists
+        const artistsRes = await state.sb
+          .from('artists')
+          .select('*')
+          .eq('organization_id', orgId)
+          .order('name', { ascending: true });
+        if (artistsRes.error) throw artistsRes.error;
+        state.artists = artistsRes.data || [];
+
+        // Contracts & Coverage (only if role allowed)
+        state.coverageMap = {};
+        state.contractsMap = {};
+        state.allActiveContracts = [];
+        if (canReadContracts()) {
+          const [covRes, ctrRes, rulesRes] = await Promise.all([
+            state.sb.from('v_artist_channel_coverage').select('*').eq('organization_id', orgId),
+            state.sb.from('artist_contracts').select('*').eq('organization_id', orgId).order('created_at', { ascending: false }),
+            state.sb.from('contract_channel_rules').select('*').eq('organization_id', orgId)
+          ]);
+
+          if (!covRes.error && covRes.data) {
+            covRes.data.forEach(row => {
+              if (!state.coverageMap[row.artist_id]) state.coverageMap[row.artist_id] = [];
+              state.coverageMap[row.artist_id].push(row);
+            });
+          }
+          if (!ctrRes.error && ctrRes.data) {
+            const rulesByContract = {};
+            (!rulesRes.error && rulesRes.data ? rulesRes.data : []).forEach(r => {
+              if (!rulesByContract[r.contract_id]) rulesByContract[r.contract_id] = [];
+              rulesByContract[r.contract_id].push(r);
+            });
+            ctrRes.data.forEach(c => {
+              const full = { ...c, rules: rulesByContract[c.id] || [] };
+              if (!state.contractsMap[c.artist_id]) state.contractsMap[c.artist_id] = [];
+              state.contractsMap[c.artist_id].push(full);
+              if (c.status === 'ACTIVE' && !c.is_archived) state.allActiveContracts.push(full);
+            });
+          }
+        }
+
+        // Financial Transactions
+        state.transactions = [];
+        if (canReadLedger()) {
+          const txRes = await state.sb
+            .from('financial_transactions')
+            .select('*')
+            .eq('organization_id', orgId)
+            .order('transaction_date', { ascending: false })
+            .order('created_at', { ascending: false })
+            .limit(500);
+          if (!txRes.error) state.transactions = txRes.data || [];
+        }
+
+        // Audit Activities
+        const actRes = await state.sb
+          .from('activities')
+          .select('*')
+          .eq('organization_id', orgId)
+          .order('created_at', { ascending: false })
+          .limit(100);
+        if (!actRes.error) state.activities = actRes.data || [];
+
+      } catch (err) {
+        showErrorToast(err, 'Synchronisation');
+      } finally {
+        state.loadingData = false;
+        render();
+      }
+    }
+
+    async function refreshArtistDetailData(artistId, previousChannels = null) {
+      if (!state.sb || !state.activeOrg) return;
+      const orgId = state.activeOrg.id;
+      try {
+        const [covRes, ctrRes, rulesRes] = await Promise.all([
+          state.sb.from('v_artist_channel_coverage').select('*').eq('organization_id', orgId).eq('artist_id', artistId),
+          state.sb.from('artist_contracts').select('*').eq('organization_id', orgId).eq('artist_id', artistId).order('created_at', { ascending: false }),
+          state.sb.from('contract_channel_rules').select('*').eq('organization_id', orgId).eq('artist_id', artistId)
+        ]);
+        const newCov = (!covRes.error && covRes.data) ? covRes.data : [];
+        state.coverageMap[artistId] = newCov;
+
+        if (!ctrRes.error && ctrRes.data) {
+          const rMap = {};
+          (!rulesRes.error && rulesRes.data ? rulesRes.data : []).forEach(r => {
+            if (!rMap[r.contract_id]) rMap[r.contract_id] = [];
+            rMap[r.contract_id].push(r);
+          });
+          state.contractsMap[artistId] = ctrRes.data.map(c => ({ ...c, rules: rMap[c.id] || [] }));
+          // Update allActiveContracts cache
+          state.allActiveContracts = [
+            ...state.allActiveContracts.filter(c => c.artist_id !== artistId),
+            ...state.contractsMap[artistId].filter(c => c.status === 'ACTIVE' && !c.is_archived)
+          ];
+        }
+
+        // Detect newly unmasked channels
+        if (Array.isArray(previousChannels)) {
+          const prevSet = new Set(previousChannels);
+          const unmasked = newCov.map(r => r.channel).filter(ch => !prevSet.has(ch));
+          if (unmasked.length > 0) {
+            state.unmaskedFlashChannels = unmasked;
+            unmasked.forEach(ch => {
+              toast(`Canal ${CHANNEL_META[ch]?.label || ch} démasqué !`, 'cyan');
+            });
+            setTimeout(() => { state.unmaskedFlashChannels = []; }, 2200);
+          }
+        }
+        render();
+      } catch (err) {
+        showErrorToast(err, 'Rafraîchissement contrats');
+      }
+    }
+
+    async function logActivity({ entity_type, entity_id, action, old_value = null, new_value = null, metadata = {} }) {
+      if (!state.sb || !state.activeOrg || !state.session) return;
+      try {
+        await state.sb.from('activities').insert([{
+          organization_id: state.activeOrg.id,
+          actor_id: state.session.user.id,
+          entity_type,
+          entity_id,
+          action,
+          old_value,
+          new_value,
+          metadata
+        }]);
+      } catch {
+        // Non-blocking audit log fallback
+      }
+    }
+
+    /* ==========================================================================
+       Main Render Dispatcher
+       ========================================================================== */
+    function render() {
+      const app = document.getElementById('app');
+      if (state.authLoading) {
+        app.innerHTML = `
+          <div class="flex-1 flex flex-col items-center justify-center p-8 gap-3">
+            <div class="spinner-dark"></div>
+            <p class="text-sm text-muted font-mono">Connexion à Supabase…</p>
+          </div>
+        `;
+        return;
+      }
+
+      if (!state.sb || !state.session) {
+        app.innerHTML = renderAuthAndConfigScreen();
+        bindAuthAndConfigEvents();
+        return;
+      }
+
+      if (!state.loadingData && state.memberships.length === 0) {
+        app.innerHTML = renderNoMembershipsScreen();
+        bindNoMembershipsEvents();
+        return;
+      }
+
+      app.innerHTML = `
+        ${renderTopHeader()}
+        <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 pb-28 sm:pb-12 fade-in">
+          ${state.loadingData ? `
+            <div class="flex items-center justify-center py-20 gap-3">
+              <div class="spinner-dark"></div>
+              <span class="text-sm text-muted font-mono">Chargement des données…</span>
+            </div>
+          ` : renderActiveScreen()}
+        </main>
+        ${renderBottomNav()}
+      `;
+      bindShellEvents();
+      bindActiveScreenEvents();
+    }
+
+    /* ==========================================================================
+       Screen 0: Login & Supabase Config Screen
+       ========================================================================== */
+    function renderAuthAndConfigScreen() {
+      const saved = loadSavedConfig() || { url: '', key: '' };
+      return `
+        <div class="min-h-screen flex items-center justify-center p-4 sm:p-8 safe-top safe-bottom">
+          <div class="w-full max-w-lg flex flex-col gap-5 fade-in">
+            <div class="text-center">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-ink text-paper text-xs font-mono tracking-wider mb-3">
+                <span class="w-2 h-2 rounded-full bg-cyan"></span> LABEL OS // LIVE
+              </div>
+              <h1 class="font-serif text-4xl font-bold text-ink tracking-tight">Pilotage & Contrats</h1>
+              <p class="text-sm text-muted mt-1.5">Application connectée directement à votre base PostgreSQL Supabase.</p>
+            </div>
+
+            ${state.networkError ? `
+              <div class="card-editorial p-4 border-warning bg-amber-50 text-sm text-amber-950">
+                <div class="font-semibold mb-1">⚠ Connexion réseau / iframe restreinte détectée</div>
+                <p class="text-xs leading-relaxed">
+                  Certaines fenêtres d’aperçu bloquent les appels réseau vers Supabase (CORS / sandbox).
+                  Enregistrez ce fichier sous le nom <strong class="font-mono">index.html</strong> et ouvrez-le via <strong>GitHub Pages</strong>, <strong>Vercel</strong> ou <strong>Netlify Drop</strong> pour qu’il fonctionne immédiatement.
+                </p>
+              </div>
+            ` : ''}
+
+            ${state.configError ? `
+              <div class="card-editorial p-4 border-danger bg-red-50 text-sm text-red-900">
+                <div class="font-semibold mb-1">Erreur de configuration</div>
+                <p class="text-xs leading-relaxed">${escapeHtml(state.configError)}</p>
+              </div>
+            ` : ''}
+
+            <!-- Config Card -->
+            <section class="card-editorial p-5 sm:p-6">
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="font-serif text-xl font-bold">1. Projet Supabase</h2>
+                ${state.sb ? `<span class="text-xs font-mono px-2 py-0.5 rounded-full bg-green-100 text-success">Connecté</span>` : `<span class="text-xs font-mono px-2 py-0.5 rounded-full bg-paper text-muted border border-border">Requis</span>`}
+              </div>
+              <form id="cfg-form" class="flex flex-col gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">Project URL</label>
+                  <input id="cfg-url" type="url" required placeholder="https://xxxx.supabase.co" value="${escapeHtml(state.config?.url || saved.url)}"
+                    class="tap-target w-full px-3.5 py-2.5 rounded-xl border border-border bg-paper/40 font-mono text-sm focus:outline-none focus:border-cyan focus:bg-white" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">Clé publique (anon ou sb_publishable_...)</label>
+                  <input id="cfg-key" type="password" required placeholder="eyJhbGciOi... ou sb_publishable_..." value="${escapeHtml(state.config?.key || saved.key)}"
+                    class="tap-target w-full px-3.5 py-2.5 rounded-xl border border-border bg-paper/40 font-mono text-sm focus:outline-none focus:border-cyan focus:bg-white" />
+                  <p class="text-[11px] text-muted mt-1">Stockée uniquement localement sur cet appareil (<span class="font-mono">localStorage</span>). Les clés <span class="font-mono text-danger">sb_secret_</span> et <span class="font-mono text-danger">service_role</span> sont bloquées.</p>
+                </div>
+                <button type="submit" id="cfg-submit" class="tap-target mt-1 w-full rounded-xl bg-ink text-white text-sm font-semibold hover:bg-zinc-800 transition flex items-center justify-center gap-2">
+                  Enregistrer et tester la connexion
+                </button>
+              </form>
+            </section>
+
+            <!-- Login Card -->
+            <section class="card-editorial p-5 sm:p-6 ${state.sb ? '' : 'opacity-60'}">
+              <h2 class="font-serif text-xl font-bold mb-4">2. Connexion</h2>
+              <form id="login-form" class="flex flex-col gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">Email</label>
+                  <input id="login-email" type="email" required autocomplete="email" placeholder="vous@label.fr" ${state.sb ? '' : 'disabled'}
+                    class="tap-target w-full px-3.5 py-2.5 rounded-xl border border-border bg-paper/40 text-sm focus:outline-none focus:border-cyan focus:bg-white" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">Mot de passe</label>
+                  <input id="login-password" type="password" required autocomplete="current-password" placeholder="••••••••" ${state.sb ? '' : 'disabled'}
+                    class="tap-target w-full px-3.5 py-2.5 rounded-xl border border-border bg-paper/40 text-sm focus:outline-none focus:border-cyan focus:bg-white" />
+                </div>
+                <button type="submit" id="login-submit" ${state.sb ? '' : 'disabled'} class="tap-target mt-1 w-full rounded-xl bg-cyan text-white text-sm font-semibold hover:bg-sky-600 transition flex items-center justify-center gap-2 disabled:opacity-50">
+                  Se connecter
+                </button>
+              </form>
+            </section>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindAuthAndConfigEvents() {
+      const cfgForm = document.getElementById('cfg-form');
+      cfgForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const url = document.getElementById('cfg-url').value.trim().replace(/\/+$/, '');
+        const key = document.getElementById('cfg-key').value.trim();
+        const btn = document.getElementById('cfg-submit');
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Test en cours…';
+        state.configError = null;
+        state.networkError = false;
+
+        try {
+          const check = validateSupabaseKey(key);
+          if (!check.ok) {
+            state.configError = check.error;
+            toast(check.error, 'error');
+            render();
+            return;
+          }
+          initSupabaseClient({ url, key });
+          // Lightweight connectivity test
+          const { error } = await state.sb.auth.getSession();
+          if (error) throw error;
+          saveConfig(url, key);
+          toast('Connexion Supabase vérifiée et enregistrée.', 'success');
+          render();
+        } catch (err) {
+          const t = translateDbError(err);
+          state.configError = t.msg;
+          state.networkError = !!t.isNetwork;
+          showErrorToast(err, 'Test Supabase');
+          render();
+        }
+      });
+
+      const loginForm = document.getElementById('login-form');
+      loginForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!state.sb) return;
+        const email = document.getElementById('login-email').value.trim();
+        const password = document.getElementById('login-password').value;
+        const btn = document.getElementById('login-submit');
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Connexion…';
+        try {
+          const { data, error } = await state.sb.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+          state.session = data.session;
+          toast('Connexion réussie.', 'success');
+          await bootstrapUserSession();
+        } catch (err) {
+          showErrorToast(err, 'Connexion refusée');
+          btn.disabled = false;
+          btn.textContent = 'Se connecter';
+        }
+      });
+    }
+
+    function renderNoMembershipsScreen() {
+      return `
+        <div class="min-h-screen flex items-center justify-center p-4 safe-top safe-bottom">
+          <div class="card-editorial max-w-lg w-full p-6 sm:p-8 text-center">
+            <div class="w-12 h-12 rounded-2xl bg-amber-100 text-warning flex items-center justify-center mx-auto mb-4 text-xl font-bold">!</div>
+            <h1 class="font-serif text-2xl font-bold mb-2">Aucune organisation associée</h1>
+            <p class="text-sm text-muted leading-relaxed mb-4">
+              Votre compte <strong class="font-mono text-ink">${escapeHtml(state.session?.user?.email || '')}</strong> est bien connecté, mais aucune ligne <span class="font-mono">ACTIVE</span> n’a été trouvée dans la table <span class="font-mono">user_memberships</span>.
+            </p>
+            <div class="text-left bg-paper border border-border rounded-xl p-4 text-xs font-mono text-ink/85 mb-5">
+              1. Supabase → Authentication → Users : copiez votre User UID.<br>
+              2. Table Editor → <strong>roles</strong> : copiez l’id du rôle ADMIN.<br>
+              3. Table Editor → <strong>user_memberships</strong> : insérez une ligne avec organization_id, user_id, role_id et status = 'ACTIVE'.
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2 justify-center">
+              <button id="nm-retry" class="tap-target px-5 py-2.5 rounded-xl bg-cyan text-white text-sm font-semibold">Réessayer</button>
+              <button id="nm-logout" class="tap-target px-5 py-2.5 rounded-xl border border-border text-sm font-medium hover:bg-paper">Déconnexion</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindNoMembershipsEvents() {
+      document.getElementById('nm-retry')?.addEventListener('click', () => bootstrapUserSession());
+      document.getElementById('nm-logout')?.addEventListener('click', signOutUser);
+    }
+
+    async function signOutUser() {
+      try {
+        if (state.sb) await state.sb.auth.signOut();
+      } catch {}
+      state.session = null;
+      state.memberships = [];
+      state.activeMembership = null;
+      state.activeOrg = null;
+      state.activeRole = null;
+      toast('Déconnecté.', 'info');
+      render();
+    }
+
+    /* ==========================================================================
+       Header & Bottom Navigation
+       ========================================================================== */
+    function getNavItems() {
+      const items = [
+        { id: 'roster', label: 'Roster', icon: '◎' },
+        { id: 'ledger', label: 'Ledger', icon: '€' },
+        { id: 'import', label: 'Import CSV', icon: '⇧' },
+        { id: 'audit', label: 'Audit & Réglages', icon: '⚙' }
+      ];
+      if (state.activeRole === 'ARTIST' && state.activeMembership?.linked_artist_id) {
+        return [
+          { id: 'artist', label: 'Mon Portail', icon: '♪' },
+          { id: 'ledger', label: 'Mes Revenus', icon: '€' },
+          { id: 'audit', label: 'Réglages', icon: '⚙' }
+        ];
+      }
+      return items;
+    }
+
+    function renderTopHeader() {
+      const navItems = getNavItems();
+      return `
+        <header class="sticky top-0 z-40 bg-card/95 backdrop-blur border-b border-border safe-top">
+          <div class="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+            <!-- Brand + Org Switcher -->
+            <div class="flex items-center gap-2.5 min-w-0">
+              <button type="button" id="brand-home" class="tap-target flex items-center gap-2 shrink-0 pr-1">
+                <span class="w-8 h-8 rounded-lg bg-ink text-paper font-mono font-bold text-xs flex items-center justify-center">LO</span>
+                <span class="hidden md:inline font-serif font-bold text-lg tracking-tight">LABEL OS</span>
+              </button>
+              <select id="org-switcher" aria-label="Changer d’organisation" class="tap-target text-xs sm:text-sm font-semibold bg-paper border border-border rounded-xl px-2.5 max-w-[160px] sm:max-w-[240px] truncate focus:outline-none focus:border-cyan">
+                ${state.memberships.map(m => `
+                  <option value="${escapeHtml(m.id)}" ${m.id === state.activeMembership?.id ? 'selected' : ''}>${escapeHtml(m.organizations.name)}</option>
+                `).join('')}
+              </select>
+              <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-cyan/12 text-cyan border border-cyan/25">
+                ${escapeHtml(state.activeRole)}
+              </span>
+            </div>
+
+            <!-- Desktop / iPad Landscape Tabs -->
+            <nav class="hidden sm:flex items-center gap-1" aria-label="Navigation principale">
+              ${navItems.map(item => {
+                const active = state.screen === item.id || (item.id === 'roster' && state.screen === 'artist');
+                return `
+                  <button type="button" data-nav="${item.id}" class="tap-target px-3.5 rounded-xl text-sm font-medium transition flex items-center gap-1.5 ${active ? 'bg-ink text-white' : 'text-muted hover:text-ink hover:bg-paper'}">
+                    <span class="text-xs">${item.icon}</span>
+                    <span>${escapeHtml(item.label)}</span>
+                  </button>
+                `;
+              }).join('')}
+            </nav>
+
+            <!-- Refresh & Sign Out -->
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" id="btn-refresh" title="Rafraîchir les données" class="tap-target rounded-xl border border-border hover:bg-paper text-sm flex items-center justify-center px-2.5" aria-label="Rafraîchir">↻</button>
+              <button type="button" id="btn-logout-top" title="Déconnexion" class="tap-target hidden sm:flex rounded-xl border border-border hover:bg-red-50 hover:text-danger hover:border-red-200 text-xs font-medium items-center px-3">Déconnexion</button>
+            </div>
+          </div>
+        </header>
+      `;
+    }
+
+    function renderBottomNav() {
+      const navItems = getNavItems();
+      return `
+        <nav class="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur border-t border-border safe-bottom" aria-label="Navigation mobile">
+          <div class="grid" style="grid-template-columns: repeat(${navItems.length}, minmax(0, 1fr));">
+            ${navItems.map(item => {
+              const active = state.screen === item.id || (item.id === 'roster' && state.screen === 'artist');
+              return `
+                <button type="button" data-nav="${item.id}" class="tap-target flex flex-col items-center justify-center py-2 text-[11px] font-medium ${active ? 'text-cyan font-semibold' : 'text-muted'}">
+                  <span class="text-base leading-none mb-0.5">${item.icon}</span>
+                  <span class="truncate max-w-full px-1">${escapeHtml(item.label.split(' ')[0])}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </nav>
+      `;
+    }
+
+    function bindShellEvents() {
+      document.getElementById('brand-home')?.addEventListener('click', () => {
+        if (state.activeRole === 'ARTIST' && state.activeMembership?.linked_artist_id) {
+          state.screen = 'artist';
+        } else {
+          state.screen = 'roster';
+        }
+        render();
+      });
+      document.getElementById('org-switcher')?.addEventListener('change', (e) => {
+        const m = state.memberships.find(x => x.id === e.target.value);
+        if (m) setActiveMembership(m, true);
+      });
+      document.querySelectorAll('[data-nav]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.screen = btn.getAttribute('data-nav');
+          if (state.screen === 'artist' && state.activeRole === 'ARTIST') {
+            state.selectedArtistId = state.activeMembership.linked_artist_id;
+          }
+          render();
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        });
+      });
+      document.getElementById('btn-refresh')?.addEventListener('click', () => loadAllOrgData());
+      document.getElementById('btn-logout-top')?.addEventListener('click', signOutUser);
+    }
+
+    function renderActiveScreen() {
+      switch (state.screen) {
+        case 'roster': return renderRosterScreen();
+        case 'artist': return renderArtistDetailScreen();
+        case 'ledger': return renderLedgerScreen();
+        case 'import': return renderImportScreen();
+        case 'audit': return renderAuditScreen();
+        default: return renderRosterScreen();
+      }
+    }
+
+    function bindActiveScreenEvents() {
+      switch (state.screen) {
+        case 'roster': bindRosterEvents(); break;
+        case 'artist': bindArtistDetailEvents(); break;
+        case 'ledger': bindLedgerEvents(); break;
+        case 'import': bindImportEvents(); break;
+        case 'audit': bindAuditEvents(); break;
+      }
+    }
+
+    /* ==========================================================================
+       SCREEN 1: ROSTER (Editorial Gallery)
+       ========================================================================== */
+    function renderRosterScreen() {
+      const q = state.rosterSearch.trim().toLowerCase();
+      const filtered = state.artists.filter(a => {
+        if (!state.rosterShowArchived && a.is_archived) return false;
+        if (state.rosterLifecycle !== 'ALL' && a.lifecycle_stage !== state.rosterLifecycle) return false;
+        if (q) {
+          const hay = `${a.name} ${a.city || ''} ${a.genre || ''} ${a.country || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (state.rosterContractFilter !== 'ALL' && canReadContracts()) {
+          const ctrs = (state.contractsMap[a.id] || []).filter(c => c.status === 'ACTIVE' && !c.is_archived);
+          if (!ctrs.some(c => c.contract_type === state.rosterContractFilter)) return false;
+        }
+        return true;
+      });
+
+      const activeCount = state.artists.filter(a => !a.is_archived).length;
+      const archivedCount = state.artists.filter(a => a.is_archived).length;
+
+      return `
+        <div class="flex flex-col gap-5">
+          <!-- Title Bar -->
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div>
+              <p class="text-xs font-mono uppercase tracking-widest text-muted">${escapeHtml(state.activeOrg.name)} • ${activeCount} actif(s)${archivedCount ? ` · ${archivedCount} archivé(s)` : ''}</p>
+              <h1 class="font-serif text-3xl sm:text-4xl font-bold tracking-tight mt-0.5">Roster Artistes</h1>
+            </div>
+            ${canManageArtists() ? `
+              <button type="button" id="btn-new-artist" class="tap-target px-5 py-2.5 rounded-xl bg-terracotta text-white text-sm font-semibold hover:bg-orange-800 transition shadow-sm flex items-center justify-center gap-2 shrink-0">
+                <span>+</span> Nouvel artiste
+              </button>
+            ` : ''}
+          </div>
+
+          <!-- Filters Toolbar -->
+          <div class="card-editorial p-3.5 sm:p-4 flex flex-col gap-3">
+            <div class="flex flex-col md:flex-row gap-2.5">
+              <input id="roster-search" type="search" value="${escapeHtml(state.rosterSearch)}" placeholder="Rechercher un artiste, une ville, un genre…"
+                class="tap-target flex-1 px-3.5 py-2 rounded-xl border border-border bg-paper/40 text-sm focus:outline-none focus:border-cyan focus:bg-white" />
+              ${canReadContracts() ? `
+                <select id="roster-contract-filter" aria-label="Filtrer par type de contrat" class="tap-target px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-medium focus:outline-none focus:border-cyan">
+                  <option value="ALL">Tous les contrats</option>
+                  ${Object.entries(CONTRACT_PRESETS).map(([k, p]) => `
+                    <option value="${k}" ${state.rosterContractFilter === k ? 'selected' : ''}>${escapeHtml(p.label)}</option>
+                  `).join('')}
+                </select>
+              ` : ''}
+              <label class="tap-target inline-flex items-center gap-2 px-3 rounded-xl border border-border bg-paper/40 text-xs font-semibold cursor-pointer select-none">
+                <input id="roster-show-archived" type="checkbox" ${state.rosterShowArchived ? 'checked' : ''} class="w-4 h-4 accent-cyan" />
+                Afficher archivés
+              </label>
+            </div>
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              ${['ALL', 'TOURNEE', 'SORTIE_IMMINENTE', 'STUDIO', 'CATALOGUE'].map(st => `
+                <button type="button" data-lifecycle="${st}" class="tap-target px-3.5 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition ${state.rosterLifecycle === st ? 'bg-ink text-white border-ink' : 'bg-white text-muted border-border hover:text-ink'}">
+                  ${st === 'ALL' ? 'Tous les cycles' : escapeHtml(LIFECYCLE_LABELS[st])}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Editorial Grid -->
+          ${filtered.length === 0 ? `
+            <div class="card-editorial p-10 text-center">
+              <p class="font-serif text-xl font-bold mb-1">Aucun artiste affiché</p>
+              <p class="text-sm text-muted mb-4">Ajustez vos filtres ou ajoutez votre premier artiste au roster.</p>
+              ${canManageArtists() ? `<button type="button" id="btn-empty-new-artist" class="tap-target px-5 py-2.5 rounded-xl bg-terracotta text-white text-sm font-semibold">+ Créer un artiste</button>` : ''}
+            </div>
+          ` : `
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+              ${filtered.map(a => renderArtistCard(a)).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderArtistCard(a) {
+      const cov = state.coverageMap[a.id] || [];
+      const activeCtrs = (state.contractsMap[a.id] || []).filter(c => c.status === 'ACTIVE' && !c.is_archived);
+      const uniqueTypes = [...new Set(activeCtrs.map(c => c.contract_type))];
+      const hasOver100 = cov.some(r => r.is_over_100);
+
+      return `
+        <article data-open-artist="${escapeHtml(a.id)}" class="card-editorial overflow-hidden cursor-pointer hover:border-cyan hover:shadow-md transition flex flex-col group ${a.is_archived ? 'opacity-65' : ''}">
+          <div class="aspect-square relative overflow-hidden bg-paper">
+            ${a.image_url
+              ? `<img src="${escapeHtml(a.image_url)}" alt="${escapeHtml(a.name)}" class="w-full h-full object-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" /><div class="hidden w-full h-full">${generateCoverSvg(a.name, a.cover_color)}</div>`
+              : generateCoverSvg(a.name, a.cover_color)
+            }
+            <div class="absolute top-2.5 left-2.5 right-2.5 flex items-start justify-between gap-1.5">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-white/92 text-ink shadow-sm">
+                ${escapeHtml(LIFECYCLE_LABELS[a.lifecycle_stage] || a.lifecycle_stage)}
+              </span>
+              ${hasOver100 ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-danger text-white shadow-sm">&gt; 100%</span>` : ''}
+              ${a.is_archived ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-ink text-white">ARCHIVÉ</span>` : ''}
+            </div>
+          </div>
+          <div class="p-4 flex-1 flex flex-col gap-2.5">
+            <div>
+              <h2 class="font-serif text-xl font-bold text-ink group-hover:text-cyan transition leading-snug truncate">${escapeHtml(a.name)}</h2>
+              <p class="text-xs text-muted truncate">${escapeHtml([a.genre, a.city, a.country].filter(Boolean).join(' · ') || '—')}</p>
+            </div>
+
+            ${canReadContracts() ? `
+              <div class="flex flex-wrap gap-1">
+                ${uniqueTypes.length === 0
+                  ? `<span class="text-[11px] font-mono text-muted">Aucun contrat actif</span>`
+                  : uniqueTypes.map(t => {
+                      const p = CONTRACT_PRESETS[t] || { color: '#64605a', label: t };
+                      return `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-white" style="background:${p.color}">${escapeHtml(p.label.split(' ')[0])}</span>`;
+                    }).join('')
+                }
+              </div>
+
+              ${cov.length > 0 ? `
+                <div class="mt-auto pt-2 border-t border-border/70 flex flex-col gap-1.5">
+                  ${cov.map(r => {
+                    const pct = Math.min(100, Number(r.total_label_pct || 0));
+                    const meta = CHANNEL_META[r.channel] || { short: r.channel, color: '#1da0c3' };
+                    return `
+                      <div>
+                        <div class="flex justify-between text-[10px] font-mono mb-0.5">
+                          <span class="text-muted font-semibold">${escapeHtml(meta.short)}</span>
+                          <span class="tabular ${r.is_over_100 ? 'text-danger font-bold' : 'text-ink'}">${Number(r.total_label_pct).toFixed(0)}%</span>
+                        </div>
+                        <div class="h-1.5 rounded-full bg-paper overflow-hidden">
+                          <div class="h-full rounded-full" style="width:${pct}%; background:${r.is_over_100 ? '#b91c1c' : meta.color}"></div>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
+            ` : ''}
+          </div>
+        </article>
+      `;
+    }
+
+    function bindRosterEvents() {
+      document.getElementById('btn-new-artist')?.addEventListener('click', () => openArtistFormModal(null));
+      document.getElementById('btn-empty-new-artist')?.addEventListener('click', () => openArtistFormModal(null));
+      document.getElementById('roster-search')?.addEventListener('input', (e) => {
+        state.rosterSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const inp = document.getElementById('roster-search');
+        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+      });
+      document.getElementById('roster-contract-filter')?.addEventListener('change', (e) => {
+        state.rosterContractFilter = e.target.value;
+        render();
+      });
+      document.getElementById('roster-show-archived')?.addEventListener('change', (e) => {
+        state.rosterShowArchived = e.target.checked;
+        render();
+      });
+      document.querySelectorAll('[data-lifecycle]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.rosterLifecycle = btn.getAttribute('data-lifecycle');
+          render();
+        });
+      });
+      document.querySelectorAll('[data-open-artist]').forEach(card => {
+        card.addEventListener('click', () => {
+          state.selectedArtistId = card.getAttribute('data-open-artist');
+          state.screen = 'artist';
+          render();
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        });
+      });
+    }
+
+    /* Artist Create / Edit Modal */
+    function openArtistFormModal(artist) {
+      const isEdit = !!artist;
+      const a = artist || {
+        name: '', legal_name: '', city: '', country: 'FR', genre: '', subgenre: '',
+        lifecycle_stage: 'STUDIO', status: 'ACTIVE', cover_color: '#1da0c3',
+        image_url: '', short_bio: '', long_bio: '', website: '',
+        instagram_url: '', tiktok_url: '', youtube_url: '', spotify_url: '',
+        apple_music_url: '', soundcloud_url: '', bandcamp_url: '', facebook_url: '', x_url: '', notes: ''
+      };
+      openModal({
+        title: isEdit ? `Modifier — ${a.name}` : 'Nouvel artiste',
+        width: 'max-w-2xl',
+        bodyHtml: `
+          <form id="artist-form" class="flex flex-col gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Nom d’artiste *</label>
+                <input name="name" required value="${escapeHtml(a.name)}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm focus:border-cyan focus:bg-white focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Nom légal</label>
+                <input name="legal_name" value="${escapeHtml(a.legal_name)}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm focus:border-cyan focus:bg-white focus:outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Cycle de vie</label>
+                <select name="lifecycle_stage" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+                  ${Object.entries(LIFECYCLE_LABELS).map(([k, v]) => `<option value="${k}" ${a.lifecycle_stage === k ? 'selected' : ''}>${escapeHtml(v)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Statut</label>
+                <select name="status" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+                  <option value="ACTIVE" ${a.status === 'ACTIVE' ? 'selected' : ''}>Actif</option>
+                  <option value="INACTIVE" ${a.status === 'INACTIVE' ? 'selected' : ''}>Inactif</option>
+                  <option value="ARCHIVED" ${a.status === 'ARCHIVED' ? 'selected' : ''}>Archivé</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Genre</label>
+                <input name="genre" value="${escapeHtml(a.genre)}" placeholder="Indie, Neo-Soul, Techno…" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Sous-genre</label>
+                <input name="subgenre" value="${escapeHtml(a.subgenre)}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Ville</label>
+                <input name="city" value="${escapeHtml(a.city)}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Pays (code 2 lettres, ex: FR)</label>
+                <input name="country" maxlength="2" value="${escapeHtml(a.country)}" placeholder="FR" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono uppercase" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Couleur de pochette</label>
+                <div class="flex items-center gap-2">
+                  <input name="cover_color" type="color" value="${escapeHtml(a.cover_color || '#1da0c3')}" class="w-12 h-11 rounded-lg border border-border cursor-pointer" />
+                  <span class="text-xs font-mono text-muted">Sert au SVG génératif</span>
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">URL Photo (optionnel)</label>
+                <input name="image_url" type="url" value="${escapeHtml(a.image_url)}" placeholder="https://…" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-muted uppercase mb-1">Bio courte</label>
+              <input name="short_bio" value="${escapeHtml(a.short_bio)}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-muted uppercase mb-1">Bio longue</label>
+              <textarea name="long_bio" rows="3" class="w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">${escapeHtml(a.long_bio)}</textarea>
+            </div>
+            <details class="border border-border rounded-xl p-3 bg-paper/30">
+              <summary class="text-xs font-semibold uppercase text-muted cursor-pointer">Réseaux sociaux & streaming</summary>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3">
+                ${[
+                  ['website','Site web'],['spotify_url','Spotify'],['apple_music_url','Apple Music'],
+                  ['bandcamp_url','Bandcamp'],['soundcloud_url','SoundCloud'],['youtube_url','YouTube'],
+                  ['instagram_url','Instagram'],['tiktok_url','TikTok'],['facebook_url','Facebook'],['x_url','X (Twitter)']
+                ].map(([k, lbl]) => `
+                  <div>
+                    <label class="block text-[11px] font-semibold text-muted mb-0.5">${lbl}</label>
+                    <input name="${k}" type="url" value="${escapeHtml(a[k])}" placeholder="https://…" class="tap-target w-full px-3 py-1.5 rounded-lg border border-border bg-white text-xs" />
+                  </div>
+                `).join('')}
+              </div>
+            </details>
+            <div>
+              <label class="block text-xs font-semibold text-muted uppercase mb-1">Notes internes (masquées dans le Portail Artiste)</label>
+              <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">${escapeHtml(a.notes)}</textarea>
+            </div>
+            <div class="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2 border-t border-border">
+              <button type="button" id="af-cancel" class="tap-target px-4 py-2.5 rounded-xl border border-border text-sm font-medium">Annuler</button>
+              <button type="submit" id="af-submit" class="tap-target px-5 py-2.5 rounded-xl bg-terracotta text-white text-sm font-semibold hover:bg-orange-800">${isEdit ? 'Enregistrer' : 'Créer l’artiste'}</button>
+            </div>
+          </form>
+        `,
+        onMount: (el) => {
+          el.querySelector('#af-cancel').addEventListener('click', closeModal);
+          el.querySelector('#artist-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const name = String(fd.get('name') || '').trim();
+            if (!name) { toast('Le nom d’artiste est obligatoire.', 'error'); return; }
+            const countryRaw = String(fd.get('country') || '').trim().toUpperCase();
+            const payload = {
+              name,
+              legal_name: String(fd.get('legal_name') || '').trim() || null,
+              lifecycle_stage: fd.get('lifecycle_stage'),
+              status: fd.get('status'),
+              genre: String(fd.get('genre') || '').trim() || null,
+              subgenre: String(fd.get('subgenre') || '').trim() || null,
+              city: String(fd.get('city') || '').trim() || null,
+              country: countryRaw.length === 2 ? countryRaw : null,
+              cover_color: fd.get('cover_color') || '#1da0c3',
+              image_url: String(fd.get('image_url') || '').trim() || null,
+              short_bio: String(fd.get('short_bio') || '').trim() || null,
+              long_bio: String(fd.get('long_bio') || '').trim() || null,
+              website: String(fd.get('website') || '').trim() || null,
+              spotify_url: String(fd.get('spotify_url') || '').trim() || null,
+              apple_music_url: String(fd.get('apple_music_url') || '').trim() || null,
+              bandcamp_url: String(fd.get('bandcamp_url') || '').trim() || null,
+              soundcloud_url: String(fd.get('soundcloud_url') || '').trim() || null,
+              youtube_url: String(fd.get('youtube_url') || '').trim() || null,
+              instagram_url: String(fd.get('instagram_url') || '').trim() || null,
+              tiktok_url: String(fd.get('tiktok_url') || '').trim() || null,
+              facebook_url: String(fd.get('facebook_url') || '').trim() || null,
+              x_url: String(fd.get('x_url') || '').trim() || null,
+              notes: String(fd.get('notes') || '').trim() || null,
+              updated_by: state.session.user.id
+            };
+
+            const btn = el.querySelector('#af-submit');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> Enregistrement…';
+            try {
+              if (isEdit) {
+                // Never overwrite slug when editing
+                const { data, error } = await state.sb
+                  .from('artists')
+                  .update(payload)
+                  .eq('id', artist.id)
+                  .eq('organization_id', state.activeOrg.id)
+                  .select()
+                  .single();
+                if (error) throw error;
+                await logActivity({ entity_type: 'ARTIST', entity_id: artist.id, action: 'UPDATED', old_value: artist, new_value: data });
+                const idx = state.artists.findIndex(x => x.id === artist.id);
+                if (idx >= 0) state.artists[idx] = data;
+                toast('Fiche artiste mise à jour.', 'success');
+                closeModal();
+                render();
+              } else {
+                const insertPayload = {
+                  ...payload,
+                  organization_id: state.activeOrg.id,
+                  slug: slugify(name),
+                  created_by: state.session.user.id
+                };
+                let { data, error } = await state.sb.from('artists').insert([insertPayload]).select().single();
+                if (error && error.code === '23505') {
+                  insertPayload.slug = `${slugify(name)}-${randomSuffix(4)}`;
+                  const retry = await state.sb.from('artists').insert([insertPayload]).select().single();
+                  data = retry.data;
+                  error = retry.error;
+                }
+                if (error) throw error;
+                await logActivity({ entity_type: 'ARTIST', entity_id: data.id, action: 'CREATED', new_value: data });
+                state.artists.push(data);
+                state.artists.sort((x, y) => x.name.localeCompare(y.name));
+                state.selectedArtistId = data.id;
+                state.screen = 'artist';
+                toast('Artiste créé avec succès.', 'success');
+                closeModal();
+                render();
+              }
+            } catch (err) {
+              showErrorToast(err, 'Enregistrement artiste');
+              btn.disabled = false;
+              btn.textContent = isEdit ? 'Enregistrer' : 'Créer l’artiste';
+            }
+          });
+        }
+      });
+    }
+
+    /* ==========================================================================
+       SCREEN 2: FICHE ARTISTE (Multi-Contrats, Coverage & Portail Artiste)
+       ========================================================================== */
+    function renderArtistDetailScreen() {
+      const artist = state.artists.find(a => a.id === state.selectedArtistId);
+      if (!artist) {
+        return `<div class="card-editorial p-8 text-center">
+          <p class="font-serif text-xl font-bold mb-2">Artiste introuvable</p>
+          <button type="button" id="back-roster" class="tap-target px-4 py-2 rounded-xl border border-border text-sm">Retour au Roster</button>
+        </div>`;
+      }
+
+      const isForcedPortal = state.activeRole === 'ARTIST';
+      const isPortal = isForcedPortal || state.artistViewMode === 'portal';
+      const cov = state.coverageMap[artist.id] || [];
+      const contracts = state.contractsMap[artist.id] || [];
+      const coveredSet = new Set(cov.map(r => r.channel));
+      const hiddenCount = ALL_CHANNELS.length - coveredSet.size;
+      const artistTxs = state.transactions.filter(t => t.artist_id === artist.id);
+
+      // Totals grouped by currency
+      const revByCur = {};
+      artistTxs.forEach(t => {
+        if (t.status === 'VOIDED') return;
+        const c = (t.currency || 'EUR').toUpperCase();
+        if (!revByCur[c]) revByCur[c] = 0;
+        if (t.transaction_type === 'REVENUE' || t.transaction_type === 'ADJUSTMENT' || t.transaction_type === 'REVERSAL') {
+          revByCur[c] += Number(t.amount || 0);
+        }
+      });
+      const advByCur = {};
+      contracts.filter(c => c.status === 'ACTIVE' && !c.is_archived && Number(c.advance_amount) > 0).forEach(c => {
+        const cur = (c.advance_currency || 'EUR').toUpperCase();
+        advByCur[cur] = (advByCur[cur] || 0) + Number(c.advance_amount);
+      });
+
+      const socialLinks = [
+        ['Spotify', artist.spotify_url], ['Apple Music', artist.apple_music_url],
+        ['Bandcamp', artist.bandcamp_url], ['SoundCloud', artist.soundcloud_url],
+        ['YouTube', artist.youtube_url], ['Instagram', artist.instagram_url],
+        ['TikTok', artist.tiktok_url], ['Site web', artist.website]
+      ].filter(([, url]) => !!url);
+
+      return `
+        <div class="flex flex-col gap-5">
+          <!-- Back & View Toggle -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            ${!isForcedPortal ? `
+              <button type="button" id="back-roster" class="tap-target px-3 py-1.5 rounded-xl border border-border bg-white text-sm font-medium hover:bg-paper flex items-center gap-1.5">← Roster</button>
+              <div class="inline-flex rounded-xl border border-border bg-white p-1">
+                <button type="button" data-view-mode="label" class="tap-target px-3 py-1.5 rounded-lg text-xs font-semibold transition ${!isPortal ? 'bg-ink text-white' : 'text-muted hover:text-ink'}">Vue Pilotage Label</button>
+                <button type="button" data-view-mode="portal" class="tap-target px-3 py-1.5 rounded-lg text-xs font-semibold transition ${isPortal ? 'bg-cyan text-white' : 'text-muted hover:text-ink'}">Portail Artiste</button>
+              </div>
+            ` : `<span class="text-xs font-mono uppercase tracking-widest text-cyan font-bold">Espace Portail Artiste (Lecture seule)</span>`}
+          </div>
+
+          <!-- Header Card -->
+          <section class="card-editorial p-4 sm:p-6 flex flex-col md:flex-row gap-5">
+            <div class="w-32 h-32 sm:w-40 sm:h-40 rounded-xl overflow-hidden border border-border shrink-0 mx-auto md:mx-0">
+              ${artist.image_url
+                ? `<img src="${escapeHtml(artist.image_url)}" alt="${escapeHtml(artist.name)}" class="w-full h-full object-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" /><div class="hidden w-full h-full">${generateCoverSvg(artist.name, artist.cover_color)}</div>`
+                : generateCoverSvg(artist.name, artist.cover_color)
+              }
+            </div>
+            <div class="flex-1 min-w-0 flex flex-col justify-between gap-3">
+              <div>
+                <div class="flex flex-wrap items-center gap-2 mb-1">
+                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-paper border border-border">${escapeHtml(LIFECYCLE_LABELS[artist.lifecycle_stage] || artist.lifecycle_stage)}</span>
+                  ${artist.is_archived ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-ink text-white">ARCHIVÉ</span>` : ''}
+                  ${isPortal ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-cyan/15 text-cyan">Vue transparente</span>` : ''}
+                </div>
+                <h1 class="font-serif text-3xl sm:text-4xl font-bold text-ink leading-tight">${escapeHtml(artist.name)}</h1>
+                <p class="text-sm text-muted mt-0.5">${escapeHtml([artist.genre, artist.subgenre, artist.city, artist.country].filter(Boolean).join(' · ') || 'Informations à compléter')}</p>
+                ${artist.short_bio ? `<p class="text-sm text-ink/90 mt-2.5 leading-relaxed">${escapeHtml(artist.short_bio)}</p>` : ''}
+                ${socialLinks.length > 0 ? `
+                  <div class="flex flex-wrap gap-1.5 mt-3">
+                    ${socialLinks.map(([lbl, url]) => `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg border border-border bg-paper/60 text-xs font-medium hover:border-cyan hover:text-cyan">${escapeHtml(lbl)} ↗</a>`).join('')}
+                  </div>
+                ` : ''}
+                ${!isPortal && artist.notes ? `<div class="mt-3 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/70 text-xs text-amber-950"><strong>Note interne :</strong> ${escapeHtml(artist.notes)}</div>` : ''}
+              </div>
+
+              ${!isPortal && canManageArtists() ? `
+                <div class="flex flex-wrap gap-2 pt-2 border-t border-border">
+                  <button type="button" id="btn-edit-artist" class="tap-target px-4 py-2 rounded-xl border border-border bg-white text-sm font-semibold hover:border-cyan">Modifier la fiche</button>
+                  <button type="button" id="btn-toggle-archive-artist" class="tap-target px-4 py-2 rounded-xl border ${artist.is_archived ? 'border-success text-success hover:bg-green-50' : 'border-danger/40 text-danger hover:bg-red-50'} text-sm font-medium">
+                    ${artist.is_archived ? 'Restaurer' : 'Archiver'}
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+          </section>
+
+          <!-- Real-Time Multi-Channel Coverage Panel -->
+          <section class="card-editorial p-4 sm:p-6">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 class="font-serif text-2xl font-bold">Couverture multi-canaux (en direct)</h2>
+                <p class="text-xs text-muted">Calculée en temps réel par la vue SQL <span class="font-mono">v_artist_channel_coverage</span>. Seuls les canaux actifs s’affichent.</p>
+              </div>
+              ${!isPortal && canManageContracts() ? `
+                <button type="button" id="btn-add-contract-top" class="tap-target px-4 py-2 rounded-xl bg-cyan text-white text-sm font-semibold hover:bg-sky-600 shrink-0">+ Ajouter un contrat</button>
+              ` : ''}
+            </div>
+
+            ${!canReadContracts() ? `
+              <div class="p-4 rounded-xl bg-paper border border-border text-sm text-muted">
+                🔒 Termes contractuels réservés (Admin / Manager / Finance).
+              </div>
+            ` : `
+              ${cov.some(r => r.is_over_100) ? `
+                <div class="mb-4 p-3.5 rounded-xl bg-red-50 border border-danger text-danger text-sm font-semibold flex items-center gap-2">
+                  ⚠ Attention : le cumul des contrats actifs dépasse 100 % sur au moins un canal. Ajustez les taux ci-dessous.
+                </div>
+              ` : ''}
+
+              ${cov.length === 0 ? `
+                <div class="p-6 rounded-xl bg-paper/70 border border-dashed border-border text-center text-sm text-muted">
+                  Aucun canal actif couvert pour le moment. ${!isPortal && canManageContracts() ? 'Ajoutez un contrat actif pour démasquer les canaux.' : ''}
+                </div>
+              ` : `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  ${cov.map(r => {
+                    const meta = CHANNEL_META[r.channel] || { label: r.channel, color: '#1da0c3' };
+                    const lblPct = Number(r.total_label_pct || 0);
+                    const artPct = Number(r.artist_remaining_pct || 0);
+                    const isFlashing = state.unmaskedFlashChannels.includes(r.channel);
+                    return `
+                      <div class="p-4 rounded-xl border ${r.is_over_100 ? 'border-danger bg-red-50/40' : 'border-border bg-white'} ${isFlashing ? 'flash-unmask' : ''}">
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                          <span class="font-semibold text-sm">${escapeHtml(meta.label)}</span>
+                          <span class="text-[11px] font-mono text-muted">${r.active_contracts_count} contrat(s)</span>
+                        </div>
+                        <div class="h-3.5 rounded-full overflow-hidden flex bg-paper border border-border/60 mb-2">
+                          <div style="width:${Math.min(100, lblPct)}%; background:${r.is_over_100 ? '#b91c1c' : meta.color}" title="Label / Manager"></div>
+                          <div style="width:${Math.max(0, artPct)}%; background:#e2ddd3" title="Artiste"></div>
+                        </div>
+                        <div class="flex items-center justify-between text-xs font-mono tabular">
+                          <span class="${r.is_over_100 ? 'text-danger font-bold' : 'text-ink font-semibold'}">Label/Mgr : ${lblPct.toFixed(1)}%</span>
+                          <span class="text-muted">Artiste : ${artPct.toFixed(1)}%</span>
+                        </div>
+                        <div class="flex flex-wrap gap-1 mt-2">
+                          ${(r.contract_types || []).map(ct => {
+                            const p = CONTRACT_PRESETS[ct] || { color: '#64605a', label: ct };
+                            return `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-white" style="background:${p.color}">${escapeHtml(p.label)}</span>`;
+                          }).join('')}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+
+              ${hiddenCount > 0 ? `
+                <p class="mt-3 text-xs text-muted font-mono">
+                  ${hiddenCount} ${hiddenCount > 1 ? 'canaux masqués car non couverts' : 'canal masqué car non couvert'} par un contrat actif.
+                </p>
+              ` : ''}
+            `}
+          </section>
+
+          <!-- Multi-Contracts Management Section -->
+          ${canReadContracts() ? `
+            <section class="card-editorial p-4 sm:p-6">
+              <div class="flex items-center justify-between gap-2 mb-4">
+                <h2 class="font-serif text-2xl font-bold">Contrats (${contracts.filter(c => !c.is_archived).length})</h2>
+              </div>
+              ${contracts.length === 0 ? `
+                <p class="text-sm text-muted">Aucun contrat enregistré pour cet artiste.</p>
+              ` : `
+                <div class="flex flex-col gap-3">
+                  ${contracts.map(c => {
+                    const p = CONTRACT_PRESETS[c.contract_type] || { color: '#64605a', label: c.contract_type };
+                    return `
+                      <div class="p-4 rounded-xl border border-border bg-paper/35 ${c.is_archived ? 'opacity-60' : ''}">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold text-white" style="background:${p.color}">${escapeHtml(p.label)}</span>
+                            <span class="font-semibold text-sm">${escapeHtml(c.title)}</span>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border border-border bg-white">${escapeHtml(STATUS_LABELS[c.status] || c.status)}</span>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white border border-border text-muted">${escapeHtml(c.calculation_base)}</span>
+                          </div>
+                          ${!isPortal && canManageContracts() && !c.is_archived ? `
+                            <div class="flex gap-1.5">
+                              <button type="button" data-edit-contract="${escapeHtml(c.id)}" class="tap-target px-3 py-1.5 rounded-lg border border-border bg-white text-xs font-semibold hover:border-cyan">Modifier</button>
+                              <button type="button" data-archive-contract="${escapeHtml(c.id)}" class="tap-target px-3 py-1.5 rounded-lg border border-danger/40 text-danger text-xs font-medium hover:bg-red-50">Archiver</button>
+                            </div>
+                          ` : ''}
+                        </div>
+                        <div class="flex flex-wrap gap-3 text-xs font-mono text-muted mb-2">
+                          <span>Avance : <strong class="text-ink">${formatMoney(c.advance_amount, c.advance_currency)}</strong></span>
+                          ${c.start_date ? `<span>Début : ${formatDateFR(c.start_date)}</span>` : ''}
+                          ${c.end_date ? `<span>Fin : ${formatDateFR(c.end_date)}</span>` : ''}
+                          ${c.is_cross_collateralized ? `<span class="text-terracotta font-semibold">Cross-collateral</span>` : ''}
+                        </div>
+                        <div class="flex flex-wrap gap-1.5">
+                          ${(c.rules || []).filter(r => r.is_active).map(r => `
+                            <span class="px-2 py-1 rounded-lg bg-white border border-border text-[11px] font-mono tabular">
+                              ${escapeHtml(CHANNEL_META[r.channel]?.short || r.channel)} · ${r.rule_mode === 'COMMISSION' ? 'Com.' : 'Split'} <strong>${Number(r.label_rate_pct).toFixed(1)}%</strong>
+                            </span>
+                          `).join('')}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+                <p class="mt-3 text-[11px] text-muted">Les modifications de contrats et de règles par canal sont automatiquement journalisées dans le Journal d’audit par les triggers PostgreSQL.</p>
+              `}
+            </section>
+          ` : ''}
+
+          <!-- Financial Summary & Recent Transactions -->
+          ${canReadLedger() ? `
+            <section class="card-editorial p-4 sm:p-6">
+              <div class="flex items-center justify-between gap-2 mb-4">
+                <h2 class="font-serif text-2xl font-bold">Synthèse financière</h2>
+                ${!isPortal && canManageLedger() ? `<button type="button" id="btn-artist-new-tx" class="tap-target px-3.5 py-2 rounded-xl border border-border bg-white text-xs font-semibold hover:border-cyan">+ Écriture</button>` : ''}
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                <div class="p-3.5 rounded-xl bg-paper border border-border">
+                  <div class="text-[11px] font-mono uppercase text-muted mb-1">Revenus nets enregistrés</div>
+                  <div class="flex flex-wrap gap-2">
+                    ${Object.keys(revByCur).length === 0 ? `<span class="font-mono text-lg font-bold text-muted">—</span>` : Object.entries(revByCur).map(([cur, val]) => `<span class="font-mono text-lg font-bold text-success tabular">${escapeHtml(formatMoney(val, cur))}</span>`).join('')}
+                  </div>
+                </div>
+                <div class="p-3.5 rounded-xl bg-paper border border-border">
+                  <div class="text-[11px] font-mono uppercase text-muted mb-1">Avances contrats actifs</div>
+                  <div class="flex flex-wrap gap-2">
+                    ${Object.keys(advByCur).length === 0 ? `<span class="font-mono text-lg font-bold text-muted">—</span>` : Object.entries(advByCur).map(([cur, val]) => `<span class="font-mono text-lg font-bold text-ink tabular">${escapeHtml(formatMoney(val, cur))}</span>`).join('')}
+                  </div>
+                </div>
+              </div>
+              ${artistTxs.length === 0 ? `<p class="text-sm text-muted">Aucune écriture financière liée à cet artiste.</p>` : `
+                <div class="overflow-x-auto">
+                  <table class="w-full text-sm text-left">
+                    <thead>
+                      <tr class="text-[11px] font-mono uppercase text-muted border-b border-border">
+                        <th class="py-2 pr-3">Date</th>
+                        <th class="py-2 pr-3">Description</th>
+                        <th class="py-2 pr-3">Canal</th>
+                        <th class="py-2 pr-3">Statut</th>
+                        <th class="py-2 text-right">Montant</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${artistTxs.slice(0, 12).map(t => `
+                        <tr class="border-b border-border/50">
+                          <td class="py-2.5 pr-3 font-mono text-xs whitespace-nowrap">${formatDateFR(t.transaction_date)}</td>
+                          <td class="py-2.5 pr-3">${escapeHtml(t.description)}</td>
+                          <td class="py-2.5 pr-3 font-mono text-xs">${escapeHtml(t.channel)}</td>
+                          <td class="py-2.5 pr-3 font-mono text-[11px]">${escapeHtml(STATUS_LABELS[t.status] || t.status)}</td>
+                          <td class="py-2.5 text-right font-mono font-semibold tabular whitespace-nowrap ${t.amount < 0 || t.transaction_type === 'EXPENSE' ? 'text-danger' : 'text-success'}">${escapeHtml(formatMoney(t.amount, t.currency))}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              `}
+            </section>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function bindArtistDetailEvents() {
+      const artist = state.artists.find(a => a.id === state.selectedArtistId);
+      document.getElementById('back-roster')?.addEventListener('click', () => {
+        state.screen = 'roster';
+        render();
+      });
+      document.querySelectorAll('[data-view-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.artistViewMode = btn.getAttribute('data-view-mode');
+          render();
+        });
+      });
+      document.getElementById('btn-edit-artist')?.addEventListener('click', () => openArtistFormModal(artist));
+      document.getElementById('btn-toggle-archive-artist')?.addEventListener('click', async () => {
+        if (!artist) return;
+        const archiving = !artist.is_archived;
+        const ok = await confirmModal({
+          title: archiving ? `Archiver ${artist.name} ?` : `Restaurer ${artist.name} ?`,
+          message: archiving
+            ? 'L’artiste sera masqué du roster actif mais tout son historique, ses contrats et ses transactions seront conservés.'
+            : 'L’artiste réapparaîtra dans le roster actif.',
+          confirmLabel: archiving ? 'Archiver' : 'Restaurer',
+          danger: archiving
+        });
+        if (!ok) return;
+        try {
+          const patch = archiving
+            ? { is_archived: true, status: 'ARCHIVED', archived_at: new Date().toISOString(), archived_by: state.session.user.id }
+            : { is_archived: false, status: 'ACTIVE', archived_at: null, archived_by: null };
+          const { data, error } = await state.sb
+            .from('artists').update(patch).eq('id', artist.id).eq('organization_id', state.activeOrg.id).select().single();
+          if (error) throw error;
+          await logActivity({ entity_type: 'ARTIST', entity_id: artist.id, action: archiving ? 'ARCHIVED' : 'RESTORED', old_value: artist, new_value: data });
+          const idx = state.artists.findIndex(x => x.id === artist.id);
+          if (idx >= 0) state.artists[idx] = data;
+          toast(archiving ? 'Artiste archivé.' : 'Artiste restauré.', 'success');
+          render();
+        } catch (err) {
+          showErrorToast(err, 'Archivage');
+        }
+      });
+
+      document.getElementById('btn-add-contract-top')?.addEventListener('click', () => openContractFormModal(artist, null));
+      document.querySelectorAll('[data-edit-contract]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const cid = btn.getAttribute('data-edit-contract');
+          const c = (state.contractsMap[artist.id] || []).find(x => x.id === cid);
+          if (c) openContractFormModal(artist, c);
+        });
+      });
+      document.querySelectorAll('[data-archive-contract]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const cid = btn.getAttribute('data-archive-contract');
+          const ok = await confirmModal({
+            title: 'Archiver ce contrat ?',
+            message: 'Il passera en statut Résilié et sera archivé. Les canaux non couverts par un autre contrat actif seront immédiatement masqués.',
+            confirmLabel: 'Archiver',
+            danger: true
+          });
+          if (!ok) return;
+          const prevChannels = (state.coverageMap[artist.id] || []).map(r => r.channel);
+          try {
+            const { error } = await state.sb
+              .from('artist_contracts')
+              .update({
+                is_archived: true,
+                status: 'TERMINATED',
+                archived_at: new Date().toISOString(),
+                archived_by: state.session.user.id
+              })
+              .eq('id', cid)
+              .eq('organization_id', state.activeOrg.id);
+            if (error) throw error;
+            toast('Contrat archivé.', 'success');
+            await refreshArtistDetailData(artist.id, prevChannels);
+          } catch (err) {
+            showErrorToast(err, 'Archivage contrat');
+          }
+        });
+      });
+      document.getElementById('btn-artist-new-tx')?.addEventListener('click', () => openTransactionFormModal(null, artist.id));
+    }
+
+    /* Contract Create / Edit Modal with LIVE >100% Cumulative Check */
+    function openContractFormModal(artist, contract) {
+      const isEdit = !!contract;
+      const preset = CONTRACT_PRESETS[contract?.contract_type || 'ARTISTE'];
+      const otherActive = (state.contractsMap[artist.id] || []).filter(c =>
+        c.status === 'ACTIVE' && !c.is_archived && (!isEdit || c.id !== contract.id)
+      );
+
+      // Compute baseline rates from other active contracts
+      const otherSumByChannel = {};
+      ALL_CHANNELS.forEach(ch => {
+        otherSumByChannel[ch] = otherActive.reduce((sum, c) => {
+          const r = (c.rules || []).find(x => x.channel === ch && x.is_active);
+          return sum + (r ? Number(r.label_rate_pct || 0) : 0);
+        }, 0);
+      });
+
+      const initRules = {};
+      ALL_CHANNELS.forEach(ch => {
+        if (isEdit) {
+          const r = (contract.rules || []).find(x => x.channel === ch);
+          initRules[ch] = r
+            ? { enabled: r.is_active, mode: r.rule_mode, pct: Number(r.label_rate_pct) }
+            : { enabled: false, mode: preset.rule_mode, pct: 0 };
+        } else {
+          const def = preset.channels[ch];
+          initRules[ch] = def !== undefined
+            ? { enabled: true, mode: preset.rule_mode, pct: def }
+            : { enabled: false, mode: preset.rule_mode, pct: 0 };
+        }
+      });
+
+      openModal({
+        title: isEdit ? `Modifier contrat — ${contract.title}` : `Nouveau contrat — ${artist.name}`,
+        width: 'max-w-2xl',
+        bodyHtml: `
+          <form id="ctr-form" class="flex flex-col gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Type de contrat</label>
+                <select id="ctr-type" name="contract_type" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-semibold">
+                  ${Object.entries(CONTRACT_PRESETS).map(([k, p]) => `
+                    <option value="${k}" ${(contract?.contract_type || 'ARTISTE') === k ? 'selected' : ''}>${escapeHtml(p.label)}</option>
+                  `).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Titre *</label>
+                <input name="title" required value="${escapeHtml(contract?.title || `Contrat ${preset.label} — ${artist.name}`)}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Statut</label>
+                <select name="status" id="ctr-status" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+                  <option value="ACTIVE" ${(contract?.status || 'ACTIVE') === 'ACTIVE' ? 'selected' : ''}>Actif</option>
+                  <option value="DRAFT" ${contract?.status === 'DRAFT' ? 'selected' : ''}>Brouillon</option>
+                  <option value="EXPIRED" ${contract?.status === 'EXPIRED' ? 'selected' : ''}>Expiré</option>
+                  <option value="TERMINATED" ${contract?.status === 'TERMINATED' ? 'selected' : ''}>Résilié</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Base de calcul</label>
+                <select name="calculation_base" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono">
+                  <option value="BRUT" ${(contract?.calculation_base || 'BRUT') === 'BRUT' ? 'selected' : ''}>BRUT</option>
+                  <option value="NET" ${contract?.calculation_base === 'NET' ? 'selected' : ''}>NET</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Avance</label>
+                <input name="advance_amount" type="number" step="0.01" min="0" value="${escapeHtml(contract?.advance_amount ?? 0)}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Devise avance</label>
+                <select name="advance_currency" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono">
+                  ${DEFAULT_CURRENCIES.map(c => `<option value="${c}" ${(contract?.advance_currency || state.activeOrg.default_currency || 'EUR') === c ? 'selected' : ''}>${c}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Date de début</label>
+                <input name="start_date" type="date" value="${escapeHtml(contract?.start_date || '')}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Date de fin</label>
+                <input name="end_date" type="date" value="${escapeHtml(contract?.end_date || '')}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono" />
+              </div>
+            </div>
+
+            <label class="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+              <input name="is_cross_collateralized" type="checkbox" ${contract?.is_cross_collateralized ? 'checked' : ''} class="w-4 h-4 accent-cyan" />
+              Cross-collateralisation activée
+            </label>
+
+            <!-- Live Channel Rules -->
+            <div class="border border-border rounded-xl p-3.5 bg-paper/40 flex flex-col gap-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-ink">Règles par canal (sur BRUT)</h3>
+                <span class="text-[11px] font-mono text-muted">0–100%</span>
+              </div>
+              <div id="ctr-live-warn" class="hidden p-2.5 rounded-lg bg-red-50 border border-danger text-danger text-xs font-semibold"></div>
+              <div class="flex flex-col gap-2.5">
+                ${ALL_CHANNELS.map(ch => {
+                  const r = initRules[ch];
+                  return `
+                    <div data-ch-row="${ch}" class="p-3 rounded-xl bg-white border border-border flex flex-col gap-2">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <label class="inline-flex items-center gap-2 font-semibold text-sm cursor-pointer">
+                          <input type="checkbox" data-ch-toggle="${ch}" ${r.enabled ? 'checked' : ''} class="w-5 h-5 accent-cyan" />
+                          <span>${escapeHtml(CHANNEL_META[ch].label)}</span>
+                        </label>
+                        <select data-ch-mode="${ch}" class="px-2 py-1 rounded-lg border border-border text-xs bg-paper/50">
+                          <option value="ROYALTY_SPLIT" ${r.mode === 'ROYALTY_SPLIT' ? 'selected' : ''}>Partage Royalties</option>
+                          <option value="COMMISSION" ${r.mode === 'COMMISSION' ? 'selected' : ''}>Commission</option>
+                        </select>
+                      </div>
+                      <div data-ch-controls="${ch}" class="${r.enabled ? '' : 'hidden'} flex flex-col gap-1.5">
+                        <div class="flex items-center gap-3">
+                          <input type="range" min="0" max="100" step="0.5" value="${r.pct}" data-ch-range="${ch}" class="flex-1" />
+                          <div class="flex items-center gap-1">
+                            <input type="number" min="0" max="100" step="0.5" value="${r.pct}" data-ch-num="${ch}" class="w-20 px-2 py-1 rounded-lg border border-border font-mono text-sm text-right tabular" />
+                            <span class="font-mono text-xs text-muted">%</span>
+                          </div>
+                        </div>
+                        <div class="flex justify-between text-[11px] font-mono tabular">
+                          <span data-ch-lbl="${ch}" class="text-cyan font-semibold"></span>
+                          <span data-ch-art="${ch}" class="text-muted"></span>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-muted uppercase mb-1">Notes</label>
+              <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">${escapeHtml(contract?.notes || '')}</textarea>
+            </div>
+
+            <div class="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2 border-t border-border">
+              <button type="button" id="ctr-cancel" class="tap-target px-4 py-2.5 rounded-xl border border-border text-sm font-medium">Annuler</button>
+              <button type="submit" id="ctr-submit" class="tap-target px-5 py-2.5 rounded-xl bg-cyan text-white text-sm font-semibold hover:bg-sky-600">${isEdit ? 'Enregistrer' : 'Créer le contrat'}</button>
+            </div>
+          </form>
+        `,
+        onMount: (el) => {
+          const warnBox = el.querySelector('#ctr-live-warn');
+          const statusSel = el.querySelector('#ctr-status');
+
+          const updateLiveProjection = () => {
+            const isActive = statusSel.value === 'ACTIVE';
+            const over = [];
+            ALL_CHANNELS.forEach(ch => {
+              const on = el.querySelector(`[data-ch-toggle="${ch}"]`).checked;
+              const ctrl = el.querySelector(`[data-ch-controls="${ch}"]`);
+              ctrl.classList.toggle('hidden', !on);
+              if (!on) return;
+              const pct = Math.max(0, Math.min(100, Number(el.querySelector(`[data-ch-num="${ch}"]`).value || 0)));
+              const projected = isActive ? (otherSumByChannel[ch] + pct) : otherSumByChannel[ch];
+              el.querySelector(`[data-ch-lbl="${ch}"]`).textContent = `Label/Mgr : ${pct.toFixed(1)}%${otherSumByChannel[ch] > 0 ? ` (cumul : ${projected.toFixed(1)}%)` : ''}`;
+              el.querySelector(`[data-ch-art="${ch}"]`).textContent = `Artiste : ${Math.max(0, 100 - projected).toFixed(1)}%`;
+              if (isActive && projected > 100) over.push(`${CHANNEL_META[ch].short} (${projected.toFixed(1)}%)`);
+            });
+            if (over.length > 0) {
+              warnBox.classList.remove('hidden');
+              warnBox.textContent = `⚠ Cumul > 100% projeté avec les autres contrats actifs sur : ${over.join(', ')}.`;
+            } else {
+              warnBox.classList.add('hidden');
+            }
+          };
+
+          ALL_CHANNELS.forEach(ch => {
+            const tog = el.querySelector(`[data-ch-toggle="${ch}"]`);
+            const rng = el.querySelector(`[data-ch-range="${ch}"]`);
+            const num = el.querySelector(`[data-ch-num="${ch}"]`);
+            tog.addEventListener('change', updateLiveProjection);
+            rng.addEventListener('input', () => { num.value = rng.value; updateLiveProjection(); });
+            num.addEventListener('input', () => { rng.value = num.value; updateLiveProjection(); });
+          });
+          statusSel.addEventListener('change', updateLiveProjection);
+
+          // Apply presets on type change for NEW contracts
+          if (!isEdit) {
+            el.querySelector('#ctr-type').addEventListener('change', (e) => {
+              const p = CONTRACT_PRESETS[e.target.value];
+              if (!p) return;
+              el.querySelector('[name="title"]').value = `Contrat ${p.label} — ${artist.name}`;
+              el.querySelector('[name="calculation_base"]').value = p.calculation_base;
+              el.querySelector('[name="is_cross_collateralized"]').checked = !!p.cross_collateral;
+              ALL_CHANNELS.forEach(ch => {
+                const def = p.channels[ch];
+                const tog = el.querySelector(`[data-ch-toggle="${ch}"]`);
+                const mode = el.querySelector(`[data-ch-mode="${ch}"]`);
+                const rng = el.querySelector(`[data-ch-range="${ch}"]`);
+                const num = el.querySelector(`[data-ch-num="${ch}"]`);
+                if (def !== undefined) {
+                  tog.checked = true;
+                  mode.value = p.rule_mode;
+                  rng.value = def;
+                  num.value = def;
+                } else {
+                  tog.checked = false;
+                  mode.value = p.rule_mode;
+                  rng.value = 0;
+                  num.value = 0;
+                }
+              });
+              updateLiveProjection();
+            });
+          }
+
+          updateLiveProjection();
+          el.querySelector('#ctr-cancel').addEventListener('click', closeModal);
+
+          el.querySelector('#ctr-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const btn = el.querySelector('#ctr-submit');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> Enregistrement…';
+            const prevChannels = (state.coverageMap[artist.id] || []).map(r => r.channel);
+
+            try {
+              const ctrPayload = {
+                contract_type: fd.get('contract_type'),
+                title: String(fd.get('title') || '').trim(),
+                status: fd.get('status'),
+                calculation_base: fd.get('calculation_base'),
+                start_date: fd.get('start_date') || null,
+                end_date: fd.get('end_date') || null,
+                advance_amount: Number(fd.get('advance_amount') || 0),
+                advance_currency: fd.get('advance_currency') || state.activeOrg.default_currency || 'EUR',
+                is_cross_collateralized: fd.get('is_cross_collateralized') === 'on',
+                notes: String(fd.get('notes') || '').trim() || null,
+                updated_by: state.session.user.id
+              };
+
+              let contractId = contract?.id;
+              if (isEdit) {
+                const { error } = await state.sb
+                  .from('artist_contracts')
+                  .update(ctrPayload)
+                  .eq('id', contractId)
+                  .eq('organization_id', state.activeOrg.id);
+                if (error) throw error;
+              } else {
+                const { data, error } = await state.sb
+                  .from('artist_contracts')
+                  .insert([{
+                    ...ctrPayload,
+                    organization_id: state.activeOrg.id,
+                    artist_id: artist.id,
+                    created_by: state.session.user.id
+                  }])
+                  .select()
+                  .single();
+                if (error) throw error;
+                contractId = data.id;
+              }
+
+              // Upsert enabled channels, delete disabled channels
+              const toUpsert = [];
+              const toDelete = [];
+              ALL_CHANNELS.forEach(ch => {
+                const on = el.querySelector(`[data-ch-toggle="${ch}"]`).checked;
+                if (on) {
+                  toUpsert.push({
+                    organization_id: state.activeOrg.id,
+                    contract_id: contractId,
+                    artist_id: artist.id,
+                    channel: ch,
+                    rule_mode: el.querySelector(`[data-ch-mode="${ch}"]`).value,
+                    label_rate_pct: Math.max(0, Math.min(100, Number(el.querySelector(`[data-ch-num="${ch}"]`).value || 0))),
+                    is_active: true,
+                    updated_by: state.session.user.id
+                  });
+                } else {
+                  toDelete.push(ch);
+                }
+              });
+
+              if (toUpsert.length > 0) {
+                const { error: uErr } = await state.sb
+                  .from('contract_channel_rules')
+                  .upsert(toUpsert, { onConflict: 'contract_id,channel' });
+                if (uErr) throw uErr;
+              }
+              if (toDelete.length > 0) {
+                const { error: dErr } = await state.sb
+                  .from('contract_channel_rules')
+                  .delete()
+                  .eq('contract_id', contractId)
+                  .in('channel', toDelete);
+                if (dErr) throw dErr;
+              }
+
+              toast(isEdit ? 'Contrat mis à jour.' : 'Contrat créé.', 'success');
+              closeModal();
+              await refreshArtistDetailData(artist.id, prevChannels);
+            } catch (err) {
+              showErrorToast(err, 'Enregistrement contrat');
+              btn.disabled = false;
+              btn.textContent = isEdit ? 'Enregistrer' : 'Créer le contrat';
+            }
+          });
+        }
+      });
+    }
+
+    /* ==========================================================================
+       SCREEN 3: LEDGER (Multi-Currency, Immutable Validated Rows)
+       ========================================================================== */
+    function getFilteredTransactions() {
+      const f = state.ledgerFilters;
+      const q = (f.search || '').trim().toLowerCase();
+      return state.transactions.filter(t => {
+        if (f.type !== 'ALL' && t.transaction_type !== f.type) return false;
+        if (f.channel !== 'ALL' && t.channel !== f.channel) return false;
+        if (f.status !== 'ALL' && t.status !== f.status) return false;
+        if (f.artistId !== 'ALL') {
+          if (f.artistId === 'NONE' && t.artist_id !== null) return false;
+          if (f.artistId !== 'NONE' && t.artist_id !== f.artistId) return false;
+        }
+        if (q) {
+          const artistName = state.artists.find(a => a.id === t.artist_id)?.name || '';
+          const hay = `${t.description} ${t.vendor || ''} ${t.category || ''} ${artistName}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderLedgerScreen() {
+      if (!canReadLedger()) {
+        return `
+          <div class="card-editorial p-10 text-center max-w-lg mx-auto mt-10">
+            <div class="text-3xl mb-3">🔒</div>
+            <h1 class="font-serif text-2xl font-bold mb-2">Accès financier réservé (403)</h1>
+            <p class="text-sm text-muted">Votre rôle <span class="font-mono font-bold">${escapeHtml(state.activeRole)}</span> n’a pas accès au Ledger financier.</p>
+          </div>
+        `;
+      }
+
+      const list = getFilteredTransactions();
+      const kpiByCur = {};
+      list.forEach(t => {
+        if (t.status === 'VOIDED') return;
+        const c = (t.currency || 'EUR').toUpperCase();
+        if (!kpiByCur[c]) kpiByCur[c] = { rev: 0, exp: 0 };
+        const amt = Number(t.amount || 0);
+        if (t.transaction_type === 'REVENUE') kpiByCur[c].rev += amt;
+        else if (t.transaction_type === 'EXPENSE') kpiByCur[c].exp += Math.abs(amt);
+        else {
+          // Adjustments / Reversals affect net revenue side directly
+          if (amt >= 0) kpiByCur[c].rev += amt;
+          else kpiByCur[c].exp += Math.abs(amt);
+        }
+      });
+
+      return `
+        <div class="flex flex-col gap-5">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div>
+              <p class="text-xs font-mono uppercase tracking-widest text-muted">${escapeHtml(state.activeOrg.name)} • ${list.length} écriture(s)</p>
+              <h1 class="font-serif text-3xl sm:text-4xl font-bold tracking-tight mt-0.5">Ledger Financier</h1>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="btn-export-ledger-csv" class="tap-target px-4 py-2 rounded-xl border border-border bg-white text-sm font-medium hover:border-cyan">Export CSV</button>
+              ${canManageLedger() ? `
+                <button type="button" id="btn-new-tx" class="tap-target px-4 py-2 rounded-xl bg-terracotta text-white text-sm font-semibold hover:bg-orange-800">+ Nouvelle écriture</button>
+              ` : ''}
+            </div>
+          </div>
+
+          <!-- KPI Summary grouped strictly by currency -->
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            ${Object.keys(kpiByCur).length === 0 ? `
+              <div class="card-editorial p-4 text-sm text-muted">Aucune écriture sur la sélection actuelle.</div>
+            ` : Object.entries(kpiByCur).map(([cur, v]) => {
+              const net = v.rev - v.exp;
+              return `
+                <div class="card-editorial p-4">
+                  <div class="flex items-center justify-between mb-2">
+                    <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-paper border border-border">${escapeHtml(cur)}</span>
+                    <span class="text-[11px] font-mono text-muted">Solde filtré</span>
+                  </div>
+                  <div class="font-mono text-2xl font-bold tabular ${net >= 0 ? 'text-success' : 'text-danger'}">${escapeHtml(formatMoney(net, cur))}</div>
+                  <div class="flex justify-between text-xs font-mono text-muted mt-2 pt-2 border-t border-border/60 tabular">
+                    <span>Entrées : <strong class="text-success">${escapeHtml(formatMoney(v.rev, cur))}</strong></span>
+                    <span>Sorties : <strong class="text-danger">${escapeHtml(formatMoney(v.exp, cur))}</strong></span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- Filters -->
+          <div class="card-editorial p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+            <input id="lf-search" type="search" value="${escapeHtml(state.ledgerFilters.search)}" placeholder="Rechercher…" class="tap-target px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+            <select id="lf-type" class="tap-target px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+              <option value="ALL">Tous types</option>
+              ${Object.entries(TX_TYPE_LABELS).map(([k, v]) => `<option value="${k}" ${state.ledgerFilters.type === k ? 'selected' : ''}>${v}</option>`).join('')}
+            </select>
+            <select id="lf-channel" class="tap-target px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+              <option value="ALL">Tous canaux</option>
+              ${['STREAMING','LIVE','MERCH','SYNC','OVERHEAD','ADVANCE','OTHER'].map(c => `<option value="${c}" ${state.ledgerFilters.channel === c ? 'selected' : ''}>${c}</option>`).join('')}
+            </select>
+            <select id="lf-status" class="tap-target px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+              <option value="ALL">Tous statuts</option>
+              <option value="DRAFT" ${state.ledgerFilters.status === 'DRAFT' ? 'selected' : ''}>Brouillon</option>
+              <option value="VALIDATED" ${state.ledgerFilters.status === 'VALIDATED' ? 'selected' : ''}>Validé</option>
+              <option value="VOIDED" ${state.ledgerFilters.status === 'VOIDED' ? 'selected' : ''}>Annulé</option>
+            </select>
+            <select id="lf-artist" class="tap-target px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+              <option value="ALL">Tous artistes</option>
+              <option value="NONE" ${state.ledgerFilters.artistId === 'NONE' ? 'selected' : ''}>Frais généraux (sans artiste)</option>
+              ${state.artists.map(a => `<option value="${escapeHtml(a.id)}" ${state.ledgerFilters.artistId === a.id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}
+            </select>
+          </div>
+
+          <!-- Table -->
+          <div class="card-editorial overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm text-left min-w-[780px]">
+                <thead class="bg-paper/60 border-b border-border text-[11px] font-mono uppercase text-muted">
+                  <tr>
+                    <th class="px-4 py-3">Date</th>
+                    <th class="px-4 py-3">Type</th>
+                    <th class="px-4 py-3">Canal</th>
+                    <th class="px-4 py-3">Description / Artiste</th>
+                    <th class="px-4 py-3">Statut</th>
+                    <th class="px-4 py-3 text-right">Montant</th>
+                    <th class="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${list.length === 0 ? `<tr><td colspan="7" class="p-8 text-center text-muted">Aucune écriture.</td></tr>` : list.map(t => {
+                    const art = state.artists.find(a => a.id === t.artist_id);
+                    const isValidated = t.status === 'VALIDATED';
+                    return `
+                      <tr class="border-b border-border/50 hover:bg-paper/30">
+                        <td class="px-4 py-3 font-mono text-xs whitespace-nowrap">${formatDateFR(t.transaction_date)}</td>
+                        <td class="px-4 py-3 font-mono text-xs">${escapeHtml(TX_TYPE_LABELS[t.transaction_type] || t.transaction_type)}</td>
+                        <td class="px-4 py-3 font-mono text-xs">${escapeHtml(t.channel)}</td>
+                        <td class="px-4 py-3">
+                          <div class="font-medium text-ink">${escapeHtml(t.description)}</div>
+                          <div class="text-xs text-muted">${art ? escapeHtml(art.name) : 'Frais généraux'}${t.vendor ? ` · ${escapeHtml(t.vendor)}` : ''}</div>
+                        </td>
+                        <td class="px-4 py-3">
+                          ${isValidated
+                            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-green-100 text-success">🔒 Immuable</span>`
+                            : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-paper border border-border text-muted">${escapeHtml(STATUS_LABELS[t.status] || t.status)}</span>`
+                          }
+                        </td>
+                        <td class="px-4 py-3 text-right font-mono font-semibold tabular whitespace-nowrap ${t.transaction_type === 'EXPENSE' || Number(t.amount) < 0 ? 'text-danger' : 'text-success'}">
+                          ${escapeHtml(formatMoney(t.amount, t.currency))}
+                        </td>
+                        <td class="px-4 py-3 text-right whitespace-nowrap">
+                          ${canManageLedger() ? (isValidated ? `
+                            <button type="button" data-tx-adjust="${escapeHtml(t.id)}" class="px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium hover:border-cyan mr-1">Ajuster</button>
+                            <button type="button" data-tx-reverse="${escapeHtml(t.id)}" class="px-2.5 py-1.5 rounded-lg border border-danger/40 text-danger text-xs font-medium hover:bg-red-50">Extourner</button>
+                          ` : `
+                            <button type="button" data-tx-edit="${escapeHtml(t.id)}" class="px-2.5 py-1.5 rounded-lg border border-border text-xs font-medium hover:border-cyan mr-1">Modifier</button>
+                            <button type="button" data-tx-validate="${escapeHtml(t.id)}" class="px-2.5 py-1.5 rounded-lg bg-success text-white text-xs font-semibold mr-1">Valider</button>
+                            ${canDeleteDraftLedger() ? `<button type="button" data-tx-delete="${escapeHtml(t.id)}" class="px-2 py-1.5 rounded-lg border border-danger/40 text-danger text-xs">✕</button>` : ''}
+                          `) : '<span class="text-xs text-muted">—</span>'}
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindLedgerEvents() {
+      document.getElementById('btn-new-tx')?.addEventListener('click', () => openTransactionFormModal(null, null));
+      document.getElementById('btn-export-ledger-csv')?.addEventListener('click', exportLedgerCsv);
+
+      document.getElementById('lf-search')?.addEventListener('input', (e) => {
+        state.ledgerFilters.search = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const inp = document.getElementById('lf-search');
+        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+      });
+      ['type','channel','status','artist'].forEach(k => {
+        document.getElementById(`lf-${k}`)?.addEventListener('change', (e) => {
+          state.ledgerFilters[k === 'artist' ? 'artistId' : k] = e.target.value;
+          render();
+        });
+      });
+
+      document.querySelectorAll('[data-tx-edit]').forEach(b => b.addEventListener('click', () => {
+        const t = state.transactions.find(x => x.id === b.getAttribute('data-tx-edit'));
+        if (t) openTransactionFormModal(t, null);
+      }));
+
+      document.querySelectorAll('[data-tx-validate]').forEach(b => b.addEventListener('click', async () => {
+        const id = b.getAttribute('data-tx-validate');
+        const ok = await confirmModal({
+          title: 'Valider définitivement ?',
+          message: 'Une fois validée, cette écriture sera verrouillée par la base PostgreSQL (immuable). Toute correction ultérieure passera par un Ajustement ou une Extourne.',
+          confirmLabel: 'Valider'
+        });
+        if (!ok) return;
+        try {
+          const { data, error } = await state.sb
+            .from('financial_transactions')
+            .update({ status: 'VALIDATED', updated_by: state.session.user.id })
+            .eq('id', id)
+            .eq('organization_id', state.activeOrg.id)
+            .select().single();
+          if (error) {
+            if (error.code === '42501') {
+              toast('Refus RLS (42501) : vérifiez la policy SQL fin_update_draft dans Supabase, ou créez directement l’écriture en statut Validé.', 'error', error.message);
+              return;
+            }
+            throw error;
+          }
+          const idx = state.transactions.findIndex(x => x.id === id);
+          if (idx >= 0) state.transactions[idx] = data;
+          toast('Écriture validée et verrouillée.', 'success');
+          render();
+        } catch (err) {
+          showErrorToast(err, 'Validation');
+        }
+      }));
+
+      document.querySelectorAll('[data-tx-delete]').forEach(b => b.addEventListener('click', async () => {
+        const id = b.getAttribute('data-tx-delete');
+        const ok = await confirmModal({
+          title: 'Supprimer ce brouillon ?',
+          message: 'Cette action supprimera définitivement l’écriture en brouillon.',
+          confirmLabel: 'Supprimer',
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          const { error } = await state.sb
+            .from('financial_transactions').delete().eq('id', id).eq('organization_id', state.activeOrg.id);
+          if (error) throw error;
+          state.transactions = state.transactions.filter(x => x.id !== id);
+          toast('Brouillon supprimé.', 'success');
+          render();
+        } catch (err) {
+          showErrorToast(err, 'Suppression');
+        }
+      }));
+
+      document.querySelectorAll('[data-tx-adjust]').forEach(b => b.addEventListener('click', () => {
+        const parent = state.transactions.find(x => x.id === b.getAttribute('data-tx-adjust'));
+        if (parent) openTransactionFormModal(null, parent.artist_id, { mode: 'ADJUSTMENT', parent });
+      }));
+
+      document.querySelectorAll('[data-tx-reverse]').forEach(b => b.addEventListener('click', async () => {
+        const parent = state.transactions.find(x => x.id === b.getAttribute('data-tx-reverse'));
+        if (!parent) return;
+        const ok = await confirmModal({
+          title: 'Extourner cette écriture ?',
+          message: `Une nouvelle écriture REVERSAL de ${formatMoney(-Number(parent.amount), parent.currency)} liée à "${parent.description}" sera créée.`,
+          confirmLabel: 'Créer l’extourne',
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          const { data, error } = await state.sb.from('financial_transactions').insert([{
+            organization_id: state.activeOrg.id,
+            artist_id: parent.artist_id,
+            transaction_type: 'REVERSAL',
+            channel: parent.channel,
+            category: parent.category,
+            amount: -Number(parent.amount),
+            currency: parent.currency,
+            transaction_date: new Date().toISOString().slice(0, 10),
+            description: `Extourne : ${parent.description}`,
+            vendor: parent.vendor,
+            status: 'VALIDATED',
+            parent_transaction_id: parent.id,
+            created_by: state.session.user.id
+          }]).select().single();
+          if (error) throw error;
+          state.transactions.unshift(data);
+          toast('Extourne enregistrée.', 'success');
+          render();
+        } catch (err) {
+          showErrorToast(err, 'Extourne');
+        }
+      }));
+    }
+
+    function openTransactionFormModal(tx, prefillArtistId = null, special = null) {
+      const isEdit = !!tx;
+      const isAdjust = special?.mode === 'ADJUSTMENT';
+      const parent = special?.parent || null;
+      const cur = tx?.currency || parent?.currency || state.activeOrg.default_currency || 'EUR';
+      const today = new Date().toISOString().slice(0, 10);
+
+      openModal({
+        title: isAdjust ? 'Ajustement d’écriture' : (isEdit ? 'Modifier le brouillon' : 'Nouvelle écriture'),
+        width: 'max-w-lg',
+        bodyHtml: `
+          <form id="tx-form" class="flex flex-col gap-3.5">
+            ${isAdjust ? `<div class="p-3 rounded-xl bg-paper border border-border text-xs text-muted">Lié à l’écriture validée : <strong class="text-ink">${escapeHtml(parent.description)}</strong> (${formatMoney(parent.amount, parent.currency)})</div>` : ''}
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Type</label>
+                <select name="transaction_type" ${isAdjust ? 'disabled' : ''} class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+                  ${Object.entries(TX_TYPE_LABELS).map(([k, v]) => `<option value="${k}" ${(isAdjust ? 'ADJUSTMENT' : (tx?.transaction_type || 'REVENUE')) === k ? 'selected' : ''}>${v}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Canal</label>
+                <select name="channel" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+                  ${['STREAMING','LIVE','MERCH','SYNC','OVERHEAD','ADVANCE','OTHER'].map(c => `<option value="${c}" ${(tx?.channel || parent?.channel || 'STREAMING') === c ? 'selected' : ''}>${c}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Montant (ex: 1 250,50) *</label>
+                <input name="amount" required value="${escapeHtml(tx ? String(tx.amount).replace('.', ',') : '')}" placeholder="0,00" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono tabular" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Devise *</label>
+                <select name="currency" required class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono">
+                  ${DEFAULT_CURRENCIES.map(c => `<option value="${c}" ${cur === c ? 'selected' : ''}>${c}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Date *</label>
+                <input name="transaction_date" type="date" required value="${escapeHtml(tx?.transaction_date || today)}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Statut</label>
+                <select name="status" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+                  <option value="DRAFT" ${(tx?.status || 'DRAFT') === 'DRAFT' ? 'selected' : ''}>Brouillon</option>
+                  <option value="VALIDATED" ${isAdjust ? 'selected' : (tx?.status === 'VALIDATED' ? 'selected' : '')}>Validé (Immuable)</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-muted uppercase mb-1">Artiste (optionnel pour OVERHEAD)</label>
+              <select name="artist_id" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+                <option value="">— Frais généraux (aucun artiste) —</option>
+                ${state.artists.map(a => `<option value="${escapeHtml(a.id)}" ${(tx?.artist_id || prefillArtistId || '') === a.id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-muted uppercase mb-1">Description *</label>
+              <input name="description" required value="${escapeHtml(isAdjust ? `Ajustement : ${parent.description}` : (tx?.description || ''))}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Catégorie</label>
+                <input name="category" value="${escapeHtml(tx?.category || parent?.category || 'OTHER')}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Tiers / Fournisseur</label>
+                <input name="vendor" value="${escapeHtml(tx?.vendor || parent?.vendor || '')}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm" />
+              </div>
+            </div>
+            <div class="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2 border-t border-border">
+              <button type="button" id="tx-cancel" class="tap-target px-4 py-2.5 rounded-xl border border-border text-sm font-medium">Annuler</button>
+              <button type="submit" id="tx-submit" class="tap-target px-5 py-2.5 rounded-xl bg-terracotta text-white text-sm font-semibold">Enregistrer</button>
+            </div>
+          </form>
+        `,
+        onMount: (el) => {
+          el.querySelector('#tx-cancel').addEventListener('click', closeModal);
+          el.querySelector('#tx-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const amount = parseFrenchDecimal(fd.get('amount'));
+            if (isNaN(amount)) { toast('Montant invalide. Exemple : 1 250,50', 'error'); return; }
+            const payload = {
+              transaction_type: isAdjust ? 'ADJUSTMENT' : fd.get('transaction_type'),
+              channel: fd.get('channel'),
+              amount,
+              currency: String(fd.get('currency') || 'EUR').toUpperCase(),
+              transaction_date: fd.get('transaction_date'),
+              status: fd.get('status'),
+              artist_id: fd.get('artist_id') || null,
+              description: String(fd.get('description') || '').trim(),
+              category: String(fd.get('category') || 'OTHER').trim() || 'OTHER',
+              vendor: String(fd.get('vendor') || '').trim() || null,
+              parent_transaction_id: isAdjust ? parent.id : (tx?.parent_transaction_id || null),
+              updated_by: state.session.user.id
+            };
+            const btn = el.querySelector('#tx-submit');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> Enregistrement…';
+            try {
+              if (isEdit) {
+                const { data, error } = await state.sb
+                  .from('financial_transactions').update(payload).eq('id', tx.id).eq('organization_id', state.activeOrg.id).select().single();
+                if (error) throw error;
+                const idx = state.transactions.findIndex(x => x.id === tx.id);
+                if (idx >= 0) state.transactions[idx] = data;
+              } else {
+                const { data, error } = await state.sb
+                  .from('financial_transactions').insert([{ ...payload, organization_id: state.activeOrg.id, created_by: state.session.user.id }]).select().single();
+                if (error) throw error;
+                state.transactions.unshift(data);
+              }
+              toast('Écriture enregistrée.', 'success');
+              closeModal();
+              render();
+            } catch (err) {
+              showErrorToast(err, 'Ledger');
+              btn.disabled = false;
+              btn.textContent = 'Enregistrer';
+            }
+          });
+        }
+      });
+    }
+
+    function exportLedgerCsv() {
+      const list = getFilteredTransactions();
+      const headers = ['Date','Type','Canal','Artiste','Description','Catégorie','Tiers','Montant','Devise','Statut'];
+      const rows = list.map(t => {
+        const art = state.artists.find(a => a.id === t.artist_id)?.name || '';
+        return [
+          t.transaction_date, t.transaction_type, t.channel, art, t.description,
+          t.category || '', t.vendor || '', String(t.amount).replace('.', ','), t.currency, t.status
+        ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';');
+      });
+      const csv = '\uFEFF' + headers.join(';') + '\n' + rows.join('\n');
+      downloadFile(`ledger-${state.activeOrg.slug}.csv`, csv, 'text/csv;charset=utf-8;');
+    }
+
+    function downloadFile(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    /* ==========================================================================
+       SCREEN 4: IMPORT CSV (4-Step Wizard)
+       ========================================================================== */
+    function detectDelimiter(text) {
+      const firstLine = (text.split(/\r?\n/).find(l => l.trim()) || '');
+      const commas = (firstLine.match(/,/g) || []).length;
+      const semis = (firstLine.match(/;/g) || []).length;
+      return semis >= commas ? ';' : ',';
+    }
+
+    function parseCsv(text, delimiter) {
+      const rows = [];
+      let row = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (inQuotes) {
+          if (ch === '"' && next === '"') { cur += '"'; i++; }
+          else if (ch === '"') inQuotes = false;
+          else cur += ch;
+        } else {
+          if (ch === '"') inQuotes = true;
+          else if (ch === delimiter) { row.push(cur.trim()); cur = ''; }
+          else if (ch === '\n' || (ch === '\r' && next === '\n')) {
+            row.push(cur.trim());
+            if (row.some(c => c !== '')) rows.push(row);
+            row = []; cur = '';
+            if (ch === '\r') i++;
+          } else if (ch === '\r') {
+            row.push(cur.trim());
+            if (row.some(c => c !== '')) rows.push(row);
+            row = []; cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+      }
+      row.push(cur.trim());
+      if (row.some(c => c !== '')) rows.push(row);
+      return rows;
+    }
+
+    function getTargetFields(mode) {
+      if (mode === 'artists') {
+        return [
+          { key: 'name', label: 'Nom d’artiste *' },
+          { key: 'genre', label: 'Genre' },
+          { key: 'city', label: 'Ville' },
+          { key: 'country', label: 'Pays (FR, BE…)' },
+          { key: 'short_bio', label: 'Bio courte' },
+          { key: 'spotify_url', label: 'URL Spotify' }
+        ];
+      }
+      return [
+        { key: 'transaction_date', label: 'Date * (YYYY-MM-DD ou DD/MM/YYYY)' },
+        { key: 'description', label: 'Description *' },
+        { key: 'amount', label: 'Montant * (ex: 1 250,50)' },
+        { key: 'currency', label: 'Devise (ex: EUR)' },
+        { key: 'transaction_type', label: 'Type (REVENUE/EXPENSE)' },
+        { key: 'channel', label: 'Canal (STREAMING/LIVE/…)' },
+        { key: 'artist', label: 'Nom ou slug artiste' },
+        { key: 'vendor', label: 'Tiers / Fournisseur' }
+      ];
+    }
+
+    function renderImportScreen() {
+      const imp = state.importState;
+      const canImportTx = canManageLedger();
+      const canImportArt = canManageArtists();
+
+      return `
+        <div class="flex flex-col gap-5">
+          <div>
+            <p class="text-xs font-mono uppercase tracking-widest text-muted">${escapeHtml(state.activeOrg.name)}</p>
+            <h1 class="font-serif text-3xl sm:text-4xl font-bold tracking-tight mt-0.5">Import CSV</h1>
+          </div>
+
+          <!-- Stepper -->
+          <div class="grid grid-cols-4 gap-2">
+            ${['1. Fichier','2. Mapping','3. Aperçu','4. Résultat'].map((lbl, idx) => {
+              const s = idx + 1;
+              return `<div class="p-2.5 rounded-xl border text-center text-xs font-mono font-bold ${imp.step === s ? 'bg-ink text-white border-ink' : (imp.step > s ? 'bg-cyan/15 text-cyan border-cyan/30' : 'bg-white text-muted border-border')}">${lbl}</div>`;
+            }).join('')}
+          </div>
+
+          ${imp.step === 1 ? `
+            <div class="card-editorial p-5 sm:p-6 flex flex-col gap-4">
+              <div class="flex flex-wrap gap-2">
+                <button type="button" data-imp-mode="transactions" ${canImportTx ? '' : 'disabled'} class="tap-target px-4 py-2 rounded-xl text-sm font-semibold border ${imp.mode === 'transactions' ? 'bg-cyan text-white border-cyan' : 'bg-white text-ink border-border'} disabled:opacity-40">Transactions financières</button>
+                <button type="button" data-imp-mode="artists" ${canImportArt ? '' : 'disabled'} class="tap-target px-4 py-2 rounded-xl text-sm font-semibold border ${imp.mode === 'artists' ? 'bg-cyan text-white border-cyan' : 'bg-white text-ink border-border'} disabled:opacity-40">Artistes (Roster)</button>
+                <button type="button" id="imp-download-sample" class="tap-target ml-auto px-4 py-2 rounded-xl border border-border text-sm font-medium hover:bg-paper">Télécharger un modèle CSV</button>
+              </div>
+              <label class="border-2 border-dashed border-border hover:border-cyan rounded-2xl p-8 text-center cursor-pointer bg-paper/40 transition block">
+                <input id="imp-file" type="file" accept=".csv,text/csv" class="hidden" />
+                <div class="text-2xl mb-1">⇧</div>
+                <div class="font-semibold text-sm">Choisir un fichier .csv (Fichiers iPad / Mac)</div>
+                <div class="text-xs text-muted mt-1">Délimiteur virgule ou point-virgule détecté automatiquement</div>
+              </label>
+              <div>
+                <label class="block text-xs font-semibold text-muted uppercase mb-1">Ou coller du texte CSV brut</label>
+                <textarea id="imp-raw" rows="5" placeholder="date;description;amount;currency;channel;artist&#10;15/12/2026;Royalties Q4;1 250,50;EUR;STREAMING;Nadia Kora" class="w-full p-3 rounded-xl border border-border bg-paper/40 font-mono text-xs"></textarea>
+              </div>
+              <div class="flex justify-end">
+                <button type="button" id="imp-next-1" class="tap-target px-6 py-2.5 rounded-xl bg-ink text-white text-sm font-semibold">Analyser & Mapper →</button>
+              </div>
+            </div>
+          ` : ''}
+
+          ${imp.step === 2 ? `
+            <div class="card-editorial p-5 sm:p-6 flex flex-col gap-4">
+              <div class="flex items-center justify-between">
+                <h2 class="font-serif text-xl font-bold">Associer les colonnes (${imp.rows.length} ligne(s))</h2>
+                <span class="text-xs font-mono px-2 py-0.5 rounded bg-paper border border-border">Délimiteur : "${escapeHtml(imp.delimiter)}"</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                ${getTargetFields(imp.mode).map(f => `
+                  <div>
+                    <label class="block text-xs font-semibold text-muted uppercase mb-1">${escapeHtml(f.label)}</label>
+                    <select data-map-field="${f.key}" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+                      <option value="">— Ignorer —</option>
+                      ${imp.headers.map((h, i) => `<option value="${i}" ${String(imp.mapping[f.key]) === String(i) ? 'selected' : ''}>${escapeHtml(h)}</option>`).join('')}
+                    </select>
+                  </div>
+                `).join('')}
+              </div>
+              ${imp.mode === 'transactions' ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-border">
+                  <div>
+                    <label class="block text-xs font-semibold text-muted uppercase mb-1">Devise par défaut</label>
+                    <select id="imp-fallback-cur" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm font-mono">
+                      ${DEFAULT_CURRENCIES.map(c => `<option value="${c}" ${imp.fallbackCurrency === c ? 'selected' : ''}>${c}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-muted uppercase mb-1">Statut d’import</label>
+                    <select id="imp-default-status" class="tap-target w-full px-3 py-2 rounded-xl border border-border bg-paper/40 text-sm">
+                      <option value="DRAFT" ${imp.defaultStatus === 'DRAFT' ? 'selected' : ''}>Brouillon (DRAFT)</option>
+                      <option value="VALIDATED" ${imp.defaultStatus === 'VALIDATED' ? 'selected' : ''}>Validé (VALIDATED)</option>
+                    </select>
+                  </div>
+                </div>
+              ` : ''}
+              <div class="flex justify-between pt-2">
+                <button type="button" id="imp-back-1" class="tap-target px-4 py-2 rounded-xl border border-border text-sm">← Retour</button>
+                <button type="button" id="imp-next-2" class="tap-target px-6 py-2.5 rounded-xl bg-cyan text-white text-sm font-semibold">Valider & Prévisualiser →</button>
+              </div>
+            </div>
+          ` : ''}
+
+          ${imp.step === 3 ? (() => {
+            const okCount = imp.validated.filter(r => r.level === 'ok').length;
+            const warnCount = imp.validated.filter(r => r.level === 'warn').length;
+            const errCount = imp.validated.filter(r => r.level === 'error').length;
+            return `
+              <div class="card-editorial p-5 sm:p-6 flex flex-col gap-4">
+                <div class="flex flex-wrap items-center gap-2 text-xs font-mono font-bold">
+                  <span class="px-2.5 py-1 rounded-full bg-green-100 text-success">${okCount} OK</span>
+                  <span class="px-2.5 py-1 rounded-full bg-amber-100 text-warning">${warnCount} Avertissement(s)</span>
+                  <span class="px-2.5 py-1 rounded-full bg-red-100 text-danger">${errCount} Erreur(s)</span>
+                  ${errCount > 0 ? `<button type="button" id="imp-dl-errors" class="ml-auto px-3 py-1 rounded-lg border border-danger text-danger">Télécharger les erreurs (.csv)</button>` : ''}
+                </div>
+                <div class="overflow-x-auto max-h-96 border border-border rounded-xl">
+                  <table class="w-full text-xs text-left">
+                    <thead class="bg-paper sticky top-0 font-mono uppercase text-muted border-b border-border">
+                      <tr><th class="p-2.5">Ligne</th><th class="p-2.5">État</th><th class="p-2.5">Résumé</th><th class="p-2.5">Message</th></tr>
+                    </thead>
+                    <tbody>
+                      ${imp.validated.slice(0, 100).map(v => `
+                        <tr class="border-b border-border/50">
+                          <td class="p-2.5 font-mono">#${v.line}</td>
+                          <td class="p-2.5 font-mono font-bold ${v.level === 'ok' ? 'text-success' : (v.level === 'warn' ? 'text-warning' : 'text-danger')}">${v.level.toUpperCase()}</td>
+                          <td class="p-2.5">${escapeHtml(v.summary)}</td>
+                          <td class="p-2.5 text-muted">${escapeHtml(v.message || '—')}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+                <div class="flex justify-between pt-2">
+                  <button type="button" id="imp-back-2" class="tap-target px-4 py-2 rounded-xl border border-border text-sm">← Mapping</button>
+                  <button type="button" id="imp-confirm" ${(okCount + warnCount) === 0 ? 'disabled' : ''} class="tap-target px-6 py-2.5 rounded-xl bg-terracotta text-white text-sm font-semibold disabled:opacity-40">
+                    Importer ${okCount + warnCount} ligne(s)
+                  </button>
+                </div>
+              </div>
+            `;
+          })() : ''}
+
+          ${imp.step === 4 && imp.report ? `
+            <div class="card-editorial p-6 sm:p-8 text-center">
+              <div class="w-12 h-12 rounded-2xl bg-green-100 text-success flex items-center justify-center mx-auto mb-3 text-xl font-bold">✓</div>
+              <h2 class="font-serif text-2xl font-bold mb-2">Import terminé</h2>
+              <p class="text-sm font-mono text-muted mb-5">
+                <strong class="text-success">${imp.report.imported} importée(s)</strong> ·
+                <strong class="text-warning">${imp.report.warnings} avertissement(s)</strong> ·
+                <strong class="text-danger">${imp.report.errors} erreur(s)</strong>
+              </p>
+              <button type="button" id="imp-reset" class="tap-target px-5 py-2.5 rounded-xl bg-ink text-white text-sm font-semibold">Nouvel import</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function bindImportEvents() {
+      const imp = state.importState;
+      document.querySelectorAll('[data-imp-mode]').forEach(b => b.addEventListener('click', () => {
+        imp.mode = b.getAttribute('data-imp-mode');
+        render();
+      }));
+      document.getElementById('imp-download-sample')?.addEventListener('click', () => {
+        if (imp.mode === 'artists') {
+          downloadFile('modele-artistes.csv', '\uFEFFname;genre;city;country;short_bio\nNadia Kora;Neo-Soul;Paris;FR;Artiste soul moderne', 'text/csv;charset=utf-8;');
+        } else {
+          downloadFile('modele-transactions.csv', '\uFEFFdate;description;amount;currency;type;channel;artist;vendor\n15/12/2026;Royalties Q4;1 250,50;EUR;REVENUE;STREAMING;Nadia Kora;DistroKid', 'text/csv;charset=utf-8;');
+        }
+      });
+      document.getElementById('imp-file')?.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const ta = document.getElementById('imp-raw');
+          if (ta) ta.value = String(reader.result || '');
+          toast(`Fichier "${file.name}" chargé.`, 'info');
+        };
+        reader.readAsText(file, 'utf-8');
+      });
+      document.getElementById('imp-next-1')?.addEventListener('click', () => {
+        const raw = (document.getElementById('imp-raw')?.value || '').trim();
+        if (!raw) { toast('Veuillez importer ou coller du texte CSV.', 'error'); return; }
+        imp.delimiter = detectDelimiter(raw);
+        const parsed = parseCsv(raw, imp.delimiter);
+        if (parsed.length < 2) { toast('Le CSV doit contenir un en-tête et au moins une ligne.', 'error'); return; }
+        imp.headers = parsed[0];
+        imp.rows = parsed.slice(1);
+        imp.mapping = {};
+        // Auto-map by keyword
+        const fields = getTargetFields(imp.mode);
+        fields.forEach(f => {
+          const idx = imp.headers.findIndex(h => {
+            const hl = h.toLowerCase();
+            if (f.key === 'transaction_date') return hl.includes('date');
+            if (f.key === 'description') return hl.includes('desc') || hl.includes('libell');
+            if (f.key === 'amount') return hl.includes('montant') || hl.includes('amount') || hl.includes('prix');
+            if (f.key === 'currency') return hl.includes('devise') || hl.includes('curr');
+            if (f.key === 'transaction_type') return hl.includes('type');
+            if (f.key === 'channel') return hl.includes('canal') || hl.includes('channel');
+            if (f.key === 'artist' || f.key === 'name') return hl.includes('artist') || hl.includes('nom') || hl.includes('name');
+            if (f.key === 'vendor') return hl.includes('vendor') || hl.includes('tiers') || hl.includes('fourn');
+            return hl.includes(f.key.toLowerCase());
+          });
+          if (idx >= 0) imp.mapping[f.key] = idx;
+        });
+        imp.step = 2;
+        render();
+      });
+
+      document.getElementById('imp-back-1')?.addEventListener('click', () => { imp.step = 1; render(); });
+      document.querySelectorAll('[data-map-field]').forEach(sel => sel.addEventListener('change', (e) => {
+        imp.mapping[sel.getAttribute('data-map-field')] = e.target.value === '' ? undefined : Number(e.target.value);
+      }));
+      document.getElementById('imp-fallback-cur')?.addEventListener('change', (e) => { imp.fallbackCurrency = e.target.value; });
+      document.getElementById('imp-default-status')?.addEventListener('change', (e) => { imp.defaultStatus = e.target.value; });
+
+      document.getElementById('imp-next-2')?.addEventListener('click', () => {
+        const artistLookup = new Map();
+        state.artists.forEach(a => {
+          artistLookup.set(a.name.toLowerCase(), a.id);
+          artistLookup.set((a.slug || '').toLowerCase(), a.id);
+        });
+        imp.validated = imp.rows.map((r, i) => {
+          const line = i + 2;
+          const get = (k) => (imp.mapping[k] !== undefined ? (r[imp.mapping[k]] ?? '') : '');
+          if (imp.mode === 'artists') {
+            const name = get('name').trim();
+            if (!name) return { line, level: 'error', summary: '(sans nom)', message: 'Nom d’artiste manquant.' };
+            const countryRaw = get('country').trim().toUpperCase();
+            return {
+              line, level: 'ok', summary: name, message: '',
+              payload: {
+                organization_id: state.activeOrg.id,
+                name,
+                slug: `${slugify(name)}-${randomSuffix(4)}`,
+                genre: get('genre').trim() || null,
+                city: get('city').trim() || null,
+                country: countryRaw.length === 2 ? countryRaw : null,
+                short_bio: get('short_bio').trim() || null,
+                spotify_url: get('spotify_url').trim() || null,
+                lifecycle_stage: 'STUDIO',
+                status: 'ACTIVE',
+                cover_color: '#1da0c3',
+                created_by: state.session.user.id
+              }
+            };
+          } else {
+            const date = parseFlexibleDate(get('transaction_date'));
+            const desc = get('description').trim();
+            const amt = parseFrenchDecimal(get('amount'));
+            if (!date) return { line, level: 'error', summary: desc || '?', message: `Date invalide (${get('transaction_date')})` };
+            if (!desc) return { line, level: 'error', summary: date, message: 'Description manquante' };
+            if (isNaN(amt)) return { line, level: 'error', summary: desc, message: `Montant invalide (${get('amount')})` };
+            const artistRaw = get('artist').trim();
+            const matchedId = artistRaw ? (artistLookup.get(artistRaw.toLowerCase()) || artistLookup.get(slugify(artistRaw)) || null) : null;
+            const warn = artistRaw && !matchedId ? `Artiste "${artistRaw}" non trouvé (importé sans lien)` : '';
+            const rawType = get('transaction_type').trim().toUpperCase();
+            const txType = ['REVENUE','EXPENSE','ADJUSTMENT','REVERSAL'].includes(rawType) ? rawType : (amt < 0 ? 'EXPENSE' : 'REVENUE');
+            const rawCh = get('channel').trim().toUpperCase();
+            const channel = ['STREAMING','LIVE','MERCH','SYNC','OVERHEAD','ADVANCE','OTHER'].includes(rawCh) ? rawCh : 'OTHER';
+            const cur = (get('currency').trim().toUpperCase() || imp.fallbackCurrency || 'EUR').slice(0, 3);
+            return {
+              line,
+              level: warn ? 'warn' : 'ok',
+              summary: `${date} · ${desc} (${formatMoney(amt, cur)})`,
+              message: warn,
+              payload: {
+                organization_id: state.activeOrg.id,
+                artist_id: matchedId,
+                transaction_date: date,
+                description: desc,
+                amount: amt,
+                currency: cur,
+                transaction_type: txType,
+                channel,
+                category: 'OTHER',
+                vendor: get('vendor').trim() || null,
+                status: imp.defaultStatus,
+                source_import_ref: `csv-${Date.now()}`,
+                created_by: state.session.user.id
+              }
+            };
+          }
+        });
+        imp.step = 3;
+        render();
+      });
+
+      document.getElementById('imp-back-2')?.addEventListener('click', () => { imp.step = 2; render(); });
+      document.getElementById('imp-dl-errors')?.addEventListener('click', () => {
+        const errs = imp.validated.filter(v => v.level === 'error');
+        const csv = '\uFEFFLigne;Résumé;Erreur\n' + errs.map(e => `${e.line};"${e.summary.replace(/"/g,'""')}";"${e.message.replace(/"/g,'""')}"`).join('\n');
+        downloadFile('erreurs-import.csv', csv, 'text/csv;charset=utf-8;');
+      });
+      document.getElementById('imp-confirm')?.addEventListener('click', async () => {
+        const btn = document.getElementById('imp-confirm');
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Import en cours…';
+        const validRows = imp.validated.filter(v => v.level !== 'error').map(v => v.payload);
+        const warnings = imp.validated.filter(v => v.level === 'warn').length;
+        const errors = imp.validated.filter(v => v.level === 'error').length;
+        const table = imp.mode === 'artists' ? 'artists' : 'financial_transactions';
+        let imported = 0;
+
+        try {
+          for (let i = 0; i < validRows.length; i += 50) {
+            const chunk = validRows.slice(i, i + 50);
+            const { error } = await state.sb.from(table).insert(chunk);
+            if (error) throw error;
+            imported += chunk.length;
+          }
+          await logActivity({
+            entity_type: imp.mode === 'artists' ? 'CSV_IMPORT_ARTISTS' : 'CSV_IMPORT_LEDGER',
+            entity_id: state.activeOrg.id,
+            action: 'UPLOADED',
+            metadata: { imported, warnings, errors }
+          });
+          imp.report = { imported, warnings, errors };
+          imp.step = 4;
+          toast(`${imported} ligne(s) importée(s) avec succès.`, 'success');
+          await loadAllOrgData();
+        } catch (err) {
+          showErrorToast(err, 'Import CSV');
+          btn.disabled = false;
+          btn.textContent = `Importer ${validRows.length} ligne(s)`;
+        }
+      });
+      document.getElementById('imp-reset')?.addEventListener('click', () => {
+        imp.step = 1; imp.rows = []; imp.validated = []; imp.report = null;
+        render();
+      });
+    }
+
+    /* ==========================================================================
+       SCREEN 5: AUDIT & RÉGLAGES
+       ========================================================================== */
+    function renderAuditScreen() {
+      return `
+        <div class="flex flex-col gap-5">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div>
+              <p class="text-xs font-mono uppercase tracking-widest text-muted">${escapeHtml(state.activeOrg.name)}</p>
+              <h1 class="font-serif text-3xl sm:text-4xl font-bold tracking-tight mt-0.5">Audit & Réglages</h1>
+            </div>
+            <div class="inline-flex rounded-xl border border-border bg-white p-1">
+              <button type="button" data-audit-tab="logs" class="tap-target px-4 py-1.5 rounded-lg text-xs font-semibold ${state.auditTab === 'logs' ? 'bg-ink text-white' : 'text-muted'}">Journal d’audit</button>
+              <button type="button" data-audit-tab="settings" class="tap-target px-4 py-1.5 rounded-lg text-xs font-semibold ${state.auditTab === 'settings' ? 'bg-ink text-white' : 'text-muted'}">Réglages & Sauvegarde</button>
+            </div>
+          </div>
+
+          ${state.auditTab === 'logs' ? `
+            <div class="card-editorial overflow-hidden">
+              ${state.activities.length === 0 ? `<div class="p-8 text-center text-sm text-muted">Aucune entrée dans le journal d’audit.</div>` : `
+                <div class="divide-y divide-border/70">
+                  ${state.activities.map(act => {
+                    const expanded = state.expandedAuditIds.has(act.id);
+                    return `
+                      <div class="p-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-paper border border-border">${escapeHtml(ACTION_LABELS[act.action] || act.action)}</span>
+                            <span class="font-mono text-xs font-semibold text-ink">${escapeHtml(act.entity_type)}</span>
+                            <span class="text-xs text-muted">${formatDateTimeParis(act.created_at)}</span>
+                          </div>
+                          ${(act.old_value || act.new_value || (act.metadata && Object.keys(act.metadata).length)) ? `
+                            <button type="button" data-toggle-audit="${escapeHtml(act.id)}" class="text-xs font-mono text-cyan hover:underline">${expanded ? 'Masquer JSON' : 'Voir diff JSON'}</button>
+                          ` : ''}
+                        </div>
+                        ${expanded ? `
+                          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mt-3 text-[11px] font-mono">
+                            <div class="p-2.5 rounded-lg bg-red-50/60 border border-red-200/60 overflow-x-auto">
+                              <div class="text-danger font-bold mb-1">AVANT</div>
+                              <pre class="whitespace-pre-wrap break-all">${escapeHtml(JSON.stringify(act.old_value, null, 2))}</pre>
+                            </div>
+                            <div class="p-2.5 rounded-lg bg-green-50/60 border border-green-200/60 overflow-x-auto">
+                              <div class="text-success font-bold mb-1">APRÈS</div>
+                              <pre class="whitespace-pre-wrap break-all">${escapeHtml(JSON.stringify(act.new_value || act.metadata, null, 2))}</pre>
+                            </div>
+                          </div>
+                        ` : ''}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+            </div>
+          ` : `
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="card-editorial p-5 flex flex-col gap-3">
+                <h2 class="font-serif text-xl font-bold">Session & Organisation</h2>
+                <div class="text-sm flex flex-col gap-1.5 font-mono">
+                  <div><span class="text-muted">Label :</span> <strong>${escapeHtml(state.activeOrg.name)}</strong></div>
+                  <div><span class="text-muted">Rôle :</span> <strong class="text-cyan">${escapeHtml(state.activeRole)}</strong></div>
+                  <div><span class="text-muted">Compte :</span> ${escapeHtml(state.session.user.email)}</div>
+                  <div><span class="text-muted">Devise :</span> ${escapeHtml(state.activeOrg.default_currency || 'EUR')}</div>
+                  <div class="truncate"><span class="text-muted">Supabase :</span> ${escapeHtml(state.config?.url || '')}</div>
+                  <div><span class="text-muted">Clé :</span> ${escapeHtml((state.config?.key || '').slice(0, 12))}••••••••</div>
+                </div>
+              </div>
+              <div class="card-editorial p-5 flex flex-col gap-3">
+                <h2 class="font-serif text-xl font-bold">Actions & Sauvegarde</h2>
+                <button type="button" id="btn-export-json" class="tap-target w-full px-4 py-2.5 rounded-xl bg-ink text-white text-sm font-semibold hover:bg-zinc-800">Exporter mes données (JSON)</button>
+                <button type="button" id="btn-change-project" class="tap-target w-full px-4 py-2.5 rounded-xl border border-border text-sm font-medium hover:bg-paper">Changer de projet Supabase</button>
+                <button type="button" id="btn-logout-settings" class="tap-target w-full px-4 py-2.5 rounded-xl border border-danger/40 text-danger text-sm font-semibold hover:bg-red-50">Déconnexion</button>
+              </div>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function bindAuditEvents() {
+      document.querySelectorAll('[data-audit-tab]').forEach(b => b.addEventListener('click', () => {
+        state.auditTab = b.getAttribute('data-audit-tab');
+        render();
+      }));
+      document.querySelectorAll('[data-toggle-audit]').forEach(b => b.addEventListener('click', () => {
+        const id = b.getAttribute('data-toggle-audit');
+        if (state.expandedAuditIds.has(id)) state.expandedAuditIds.delete(id);
+        else state.expandedAuditIds.add(id);
+        render();
+      }));
+      document.getElementById('btn-export-json')?.addEventListener('click', () => {
+        const dump = {
+          exported_at: new Date().toISOString(),
+          organization: state.activeOrg,
+          artists: state.artists,
+          contracts: state.contractsMap,
+          coverage: state.coverageMap,
+          financial_transactions: state.transactions,
+          activities: state.activities
+        };
+        downloadFile(`label-os-backup-${state.activeOrg.slug}.json`, JSON.stringify(dump, null, 2), 'application/json');
+        toast('Sauvegarde JSON téléchargée.', 'success');
+      });
+      document.getElementById('btn-change-project')?.addEventListener('click', async () => {
+        const ok = await confirmModal({
+          title: 'Changer de projet Supabase ?',
+          message: 'Votre session actuelle sera fermée et la configuration locale réinitialisée.',
+          confirmLabel: 'Changer',
+          danger: true
+        });
+        if (!ok) return;
+        localStorage.removeItem(CONFIG_KEY);
+        if (state.sb) { try { await state.sb.auth.signOut(); } catch {} }
+        state.sb = null;
+        state.config = null;
+        state.session = null;
+        render();
+      });
+      document.getElementById('btn-logout-settings')?.addEventListener('click', signOutUser);
+    }
+
+    /* Boot on DOM ready */
+    document.addEventListener('DOMContentLoaded', boot);
+  </script>
+</body>
+</html>
